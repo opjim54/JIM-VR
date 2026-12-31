@@ -1,10 +1,9 @@
-name: Build & Release JIM VR APK
+name: Auto Build & Release JIM VR APK
 
 on:
   push:
     branches:
-      - main
-      - master
+      - "**"
     tags:
       - "v*"
   workflow_dispatch:
@@ -13,36 +12,47 @@ permissions:
   contents: write
 
 jobs:
-  build-release-apk:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+  build-and-release-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
-      - name: Install required Android SDK platforms & build-tools
+      - name: Accept Android SDK licenses & install required tools
+        shell: bash
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-36" "build-tools;36.0.0" || true
-          sdkmanager "platforms;android-37.0" || sdkmanager "platforms;android-37" || true
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          mkdir -p "$SDK_ROOT/licenses"
+          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n" > "$SDK_ROOT/licenses/android-sdk-license"
+          printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n504667f4c0de7af1a06de9f4b1727b84351f2910\n" > "$SDK_ROOT/licenses/android-sdk-preview-license"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+
+          if command -v sdkmanager >/dev/null 2>&1; then
+            set +o pipefail
+            yes | sdkmanager --licenses >/dev/null 2>&1 || true
+            sdkmanager "platform-tools" "build-tools;36.0.0" "platforms;android-36" >/dev/null || true
+            sdkmanager "platforms;android-37" >/dev/null 2>&1 || true
+          fi
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "9.3.1"
 
-      - name: Prepare environment & signing keystore
-        id: signing
+      - name: Prepare environment & release signing keystore
+        shell: bash
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -59,10 +69,9 @@ jobs:
             echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
             echo "KEYSTORE_PATH=$PWD/my-upload-key.jks" >> "$GITHUB_ENV"
           else
-            echo "No signing secrets found — generating temporary CI signing keystore..."
+            echo "Generating CI release signing keystore..."
             TEMP_PASS="jimvr-ci-release-pass"
             keytool -genkeypair \
-              -v \
               -keystore my-upload-key.jks \
               -alias upload \
               -keyalg RSA \
@@ -76,22 +85,19 @@ jobs:
             echo "KEYSTORE_PATH=$PWD/my-upload-key.jks" >> "$GITHUB_ENV"
           fi
 
-      - name: Make gradlew executable if present
+      - name: Build signed Release APK
+        shell: bash
         run: |
-          if [ -f ./gradlew ]; then
+          if [ -f ./gradlew ] && [ -f ./gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x ./gradlew
-          fi
-
-      - name: Build Release APK
-        run: |
-          if [ -f ./gradlew ]; then
             ./gradlew :app:assembleRelease --no-daemon --stacktrace
           else
             gradle :app:assembleRelease --no-daemon --stacktrace
           fi
 
-      - name: Prepare renamed release APK
+      - name: Package & verify release APK
         id: apk
+        shell: bash
         run: |
           APK_SRC="app/build/outputs/apk/release/app-release.apk"
           if [ ! -f "$APK_SRC" ]; then
@@ -101,35 +107,47 @@ jobs:
             echo "ERROR: Release APK not found!"
             exit 1
           fi
-          VERSION_TAG="${GITHUB_REF_NAME}"
-          if [[ "$GITHUB_REF" == refs/heads/* ]]; then
+
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            VERSION_TAG="${GITHUB_REF_NAME}"
+          else
             VERSION_TAG="v1.0.${GITHUB_RUN_NUMBER}"
           fi
+
           OUT_NAME="JIM-VR-${VERSION_TAG}.apk"
           mkdir -p release-out
           cp "$APK_SRC" "release-out/${OUT_NAME}"
+
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "release-out/${OUT_NAME}"
+          fi
+
           echo "apk_path=release-out/${OUT_NAME}" >> "$GITHUB_OUTPUT"
           echo "apk_name=${OUT_NAME}" >> "$GITHUB_OUTPUT"
           echo "tag=${VERSION_TAG}" >> "$GITHUB_OUTPUT"
 
-      - name: Upload APK as workflow artifact
-        uses: actions/upload-artifact@v4
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v6
         with:
           name: ${{ steps.apk.outputs.apk_name }}
           path: ${{ steps.apk.outputs.apk_path }}
           retention-days: 30
 
-      - name: Create GitHub Release with APK
-        uses: softprops/action-gh-release@v2
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.apk.outputs.tag }}
           name: "JIM VR ${{ steps.apk.outputs.tag }}"
+          generate_release_notes: true
           body: |
-            Automated **JIM VR** release build (`${{ steps.apk.outputs.apk_name }}`).
-            - Smooth 60 FPS Spatial VR workspace (no Shizuku required)
-            - Live Gaze & Pinch click + Barrel Distortion SBS optics
-            - Spatial 3D Audio Reverb & Virtual Cinema streaming mode
-            - Live Camera OCR (Onubad), Kopa game with audio/levels, and English/বাংলা switching
+            Automated **JIM VR** signed Android APK release (`${{ steps.apk.outputs.apk_name }}`).
+
+            ### Highlights
+            - Smooth 60 FPS Spatial VR workspace (100% native, no Shizuku required)
+            - Gaze dwell & pinch click across every screen + AGSL barrel distortion SBS optics
+            - Spatial 3D Audio Reverb & Virtual Cinema streaming theater
+            - Offline Camera OCR (Onubad), Kopa katana game with audio & levels, built-in VR screen recorder, and instant English / বাংলা language toggle
           files: ${{ steps.apk.outputs.apk_path }}
           draft: false
           prerelease: false
