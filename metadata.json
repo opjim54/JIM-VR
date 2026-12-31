@@ -1,0 +1,6 @@
+{
+  "name": "JIM VR",
+  "description": "Premium 60 FPS hand-controlled spatial VR workspace with live gaze & pinch click, barrel distortion SBS optics, camera OCR translation, built-in screen recording, Kopa katana game, and instant English/Bangla switching.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
