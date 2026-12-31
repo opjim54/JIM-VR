@@ -53,9 +53,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.filled.RemoveRedEye
 import com.example.core.AppLanguage
 import com.example.core.LocalStrings
 import com.example.core.SpatialRoomPreset
+import com.example.core.ViewerCatalog
 import com.example.core.VrEnvironment
 import com.example.core.VrSettings
 import com.example.ui.components.VrGlassCard
@@ -96,11 +98,16 @@ fun SettingsScreen(
     onSetRoomPreset: (SpatialRoomPreset) -> Unit,
     onTestSpatialAudio: () -> Unit,
     onSetEnvironment: (VrEnvironment) -> Unit,
+    onToggleAutoEnvByTime: () -> Unit,
+    onSelectViewerProfile: (String) -> Unit,
     onToggleDefaultKbBangla: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
     val s = LocalStrings.current
+    val isBn = settings.language == AppLanguage.BN
     var brandDraft by remember(settings.brandName) { mutableStateOf(settings.brandName) }
+    var selectedViewerBrand by remember { mutableStateOf<String?>(null) }
+    var viewerSearch by remember { mutableStateOf("") }
 
     Box(
         modifier = Modifier
@@ -237,6 +244,99 @@ fun SettingsScreen(
                     }
                 }
 
+                // RealityLenses — 46 VR Headset Optics Presets (from JimXRold)
+                item {
+                    val activeProfile = remember(settings.selectedViewerId) { ViewerCatalog.byId(settings.selectedViewerId) }
+                    val matches = remember(viewerSearch, selectedViewerBrand) {
+                        ViewerCatalog.search(viewerSearch, selectedViewerBrand)
+                    }
+                    VrGlassCard(borderColor = AirCyan.copy(alpha = 0.5f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Filled.RemoveRedEye, contentDescription = null, tint = AirCyan, modifier = Modifier.size(20.dp))
+                            Text(
+                                text = if (isBn) "রিয়্যালিটি লেন্স (${ViewerCatalog.all.size} VR হেডসেট)" else "RealityLenses (${ViewerCatalog.all.size} Headsets)",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = IceWhite,
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "${if (isBn) "সক্রিয়" else "Active"}: ${activeProfile.title} • FOV ${activeProfile.fovDeg.toInt()}° • IPD ${activeProfile.lensSeparationMm.toInt()}mm",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AirCyan,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = viewerSearch,
+                            onValueChange = { viewerSearch = it },
+                            singleLine = true,
+                            placeholder = { Text(if (isBn) "হেডসেট খুঁজুন (VR Box, Shinecon, BOBOVR)..." else "Search headset (VR Box, Shinecon, BOBOVR...)", color = MistGrey) },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = AirCyan,
+                                unfocusedBorderColor = GlassBorder,
+                                focusedTextColor = IceWhite,
+                                unfocusedTextColor = IceWhite,
+                                focusedContainerColor = GlassSurface.copy(alpha = 0.7f),
+                                unfocusedContainerColor = GlassSurface.copy(alpha = 0.4f),
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("viewer_search_input"),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val allBrands = listOf(null) + ViewerCatalog.brands
+                            allBrands.forEach { b ->
+                                val sel = selectedViewerBrand == b
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (sel) AirCyan.copy(alpha = 0.22f) else GlassSurfaceHigh,
+                                    border = BorderStroke(1.dp, if (sel) AirCyan else GlassBorder),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { selectedViewerBrand = b },
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                                        Text(b ?: if (isBn) "সব" else "All", style = MaterialTheme.typography.labelMedium, color = if (sel) AirCyan else IceWhite)
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            matches.take(18).forEach { profile ->
+                                val sel = settings.selectedViewerId == profile.id
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (sel) EmeraldLive.copy(alpha = 0.2f) else GlassSurfaceHigh,
+                                    border = BorderStroke(1.dp, if (sel) EmeraldLive else GlassBorder),
+                                    modifier = Modifier
+                                        .height(54.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { onSelectViewerProfile(profile.id) },
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                        verticalArrangement = Arrangement.Center,
+                                    ) {
+                                        Text(profile.title, style = MaterialTheme.typography.labelLarge, color = if (sel) EmeraldLive else IceWhite, maxLines = 1)
+                                        Text("${profile.fovDeg.toInt()}° • ${profile.year}", style = MaterialTheme.typography.labelSmall, color = MistGrey)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Sensors & Hand Tracking
                 item {
                     VrGlassCard(borderColor = GlassBorder) {
@@ -319,7 +419,14 @@ fun SettingsScreen(
                 item {
                     VrGlassCard(borderColor = GlassBorder) {
                         Text(s.settingsEnvironmentSection, style = MaterialTheme.typography.titleMedium, color = IceWhite)
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(4.dp))
+                        SettingSwitchRow(
+                            title = if (isBn) "সময় অনুযায়ী অটো পরিবেশ" else "Auto Environment by Time",
+                            subtitle = if (isBn) "সকাল, দুপুর, সন্ধ্যা ও রাতে নিজে থেকে দৃশ্য বদলাবে।" else "Switches scenes automatically for dawn, day, sunset & night.",
+                            checked = settings.autoEnvByTime,
+                            onToggle = onToggleAutoEnvByTime,
+                        )
+                        Spacer(Modifier.height(8.dp))
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -331,6 +438,9 @@ fun SettingsScreen(
                                 VrEnvironment.CINEMA to s.envCinema,
                                 VrEnvironment.RIVER to s.envRiver,
                                 VrEnvironment.OBSIDIAN to s.envObsidian,
+                                VrEnvironment.NIGHT_STREET to (if (isBn) "নাইট স্ট্রিট" else "Night Street"),
+                                VrEnvironment.FUTURE_PLAZA to (if (isBn) "ফিউচার প্লাজা" else "Future Plaza"),
+                                VrEnvironment.SUNSET_PENTHOUSE to (if (isBn) "সানসেট পেন্টহাউস" else "Sunset Penthouse"),
                             ).forEach { (env, label) ->
                                 val selected = settings.environment == env
                                 Surface(

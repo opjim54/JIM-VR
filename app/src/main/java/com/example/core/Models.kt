@@ -6,7 +6,11 @@ enum class VrDestination {
     LAUNCHER,
     FLOATING_ROOM,
     CINEMA,
+    VR_ARCADE,
+    ARCADE_GAME,
     KOPA_GAME,
+    AIR_DRAW,
+    MISSIONS,
     ONUBAD,
     BROWSER,
     YOUTUBE,
@@ -33,6 +37,9 @@ enum class VrEnvironment(val key: String) {
     CINEMA("cinema"),
     RIVER("river"),
     OBSIDIAN("obsidian"),
+    NIGHT_STREET("night_street"),
+    FUTURE_PLAZA("future_plaza"),
+    SUNSET_PENTHOUSE("sunset_penthouse"),
 }
 
 enum class SpatialRoomPreset(val key: String) {
@@ -63,6 +70,7 @@ data class VrSettings(
     val fpsLock60: Boolean = true,
     val sbsVrMode: Boolean = false,
     val autoLandscapeInSbs: Boolean = true,
+    val selectedViewerId: String = "vrbox-1",
     val ipdMm: Float = 63f,
     val fovScale: Float = 1.0f,
     val lensVignette: Float = 0.35f,
@@ -81,9 +89,21 @@ data class VrSettings(
     val cinemaAmbientTone: AmbientLightTone = AmbientLightTone.CYAN,
     val cinemaAmbientIntensity: Float = 0.65f,
     val environment: VrEnvironment = VrEnvironment.AURORA,
+    val autoEnvByTime: Boolean = false,
     val defaultKeyboardBangla: Boolean = false,
     val kopaBestScore: Int = 0,
     val kopaMaxLevel: Int = 1,
+    val xpPoints: Int = 0,
+    val streakDays: Int = 1,
+    val lastActiveDay: String = "",
+    val dailyMissionsDay: String = "",
+    val dailyGamesPlayed: Int = 0,
+    val dailyDrawStrokes: Int = 0,
+    val dailyToolsUsed: Int = 0,
+    val totalGamesPlayed: Int = 0,
+    val favoriteGameIdsCsv: String = "kopa,rhythm,fruit,slowtime,fallingblocks,archery",
+    val gameBestScoresCsv: String = "",
+    val achievementsCsv: String = "",
 )
 
 @Immutable

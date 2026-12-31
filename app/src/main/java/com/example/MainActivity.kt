@@ -2,11 +2,13 @@ package com.example
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.speech.RecognizerIntent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -36,17 +38,23 @@ import com.example.core.LocalBrandName
 import com.example.core.LocalLanguage
 import com.example.core.LocalStrings
 import com.example.core.VrDestination
+import com.example.core.VrGameCatalog
 import com.example.core.stringsFor
 import com.example.engine.GazePinchDispatcher
+import com.example.engine.VoiceAction
+import com.example.engine.VoiceCommandParser
 import com.example.engine.VrRecordingService
 import com.example.ui.components.SpatialBackdrop
 import com.example.ui.components.StereoVrFrame
+import com.example.ui.screens.AirDrawScreen
+import com.example.ui.screens.ArcadeGameScreen
 import com.example.ui.screens.BrowserPane
 import com.example.ui.screens.CalculatorPane
 import com.example.ui.screens.CinemaModeScreen
 import com.example.ui.screens.FloatingRoomScreen
 import com.example.ui.screens.HandGuideScreen
 import com.example.ui.screens.KopaGameScreen
+import com.example.ui.screens.MissionsScreen
 import com.example.ui.screens.NotesPane
 import com.example.ui.screens.OnubadPane
 import com.example.ui.screens.PhotosPane
@@ -54,6 +62,7 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SpatialLauncherScreen
 import com.example.ui.screens.StandaloneToolScreen
 import com.example.ui.screens.TeleprompterPane
+import com.example.ui.screens.VrArcadeScreen
 import com.example.ui.theme.AirXrTheme
 import com.example.ui.viewmodel.AirXrViewModel
 import kotlinx.coroutines.delay
@@ -117,6 +126,7 @@ fun AirXrRoot(
     val selectedPhotos by viewModel.selectedPhotoUris.collectAsStateWithLifecycle()
     val cinemaUri by viewModel.cinemaMediaUri.collectAsStateWithLifecycle()
     val cinemaIsVideo by viewModel.cinemaIsVideo.collectAsStateWithLifecycle()
+    val activeArcadeGameId by viewModel.activeArcadeGameId.collectAsStateWithLifecycle()
     val isRecording by VrRecordingService.isRecording.collectAsStateWithLifecycle()
     val recordingStartMs by VrRecordingService.recordingStartMs.collectAsStateWithLifecycle()
     val lastSavedEvent by VrRecordingService.lastSavedEvent.collectAsStateWithLifecycle()
@@ -233,6 +243,50 @@ fun AirXrRoot(
         }
     }
 
+    val voiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            if (!spoken.isNullOrBlank()) {
+                when (val action = VoiceCommandParser.parse(spoken)) {
+                    is VoiceAction.OpenDestination -> viewModel.navigate(action.destination)
+                    is VoiceAction.OpenGame -> viewModel.launchArcadeGame(VrGameCatalog.byId(action.gameId))
+                    is VoiceAction.SetEnvironment -> viewModel.setEnvironment(action.environment)
+                    is VoiceAction.SetLanguage -> viewModel.setLanguage(action.language)
+                    VoiceAction.ToggleSbs -> viewModel.toggleSbsMode()
+                    VoiceAction.ToggleSpatialAudio -> viewModel.toggleSpatialAudio()
+                    VoiceAction.ToggleRecording -> toggleRecording()
+                    VoiceAction.Recenter -> viewModel.recenterGaze()
+                    is VoiceAction.Unknown -> Toast.makeText(context, "\"${action.rawText}\"", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    val launchVoiceCommand: () -> Unit = {
+        runCatching {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(
+                    RecognizerIntent.EXTRA_PROMPT,
+                    if (settings.language == com.example.core.AppLanguage.BN) {
+                        "বলুন: সিনেমা, গেম, আঁকো, মিশন, বাংলা..."
+                    } else {
+                        "Say: Cinema, Games, Draw, Missions, Bangla..."
+                    },
+                )
+            }
+            voiceLauncher.launch(intent)
+        }.onFailure {
+            Toast.makeText(
+                context,
+                if (settings.language == com.example.core.AppLanguage.BN) "এই ডিভাইসে ভয়েস সার্ভিস নেই।" else "Speech service unavailable on this device.",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+
     CompositionLocalProvider(
         LocalStrings provides strings,
         LocalLanguage provides settings.language,
@@ -287,7 +341,58 @@ fun AirXrRoot(
                             onTogglePassthrough = togglePassthroughWithPermission,
                             onToggleSpatialAudio = viewModel::toggleSpatialAudio,
                             onToggleRecording = toggleRecording,
+                            onVoiceCommand = launchVoiceCommand,
                             onRecenter = viewModel::recenterGaze,
+                        )
+
+                        VrDestination.VR_ARCADE -> VrArcadeScreen(
+                            settings = settings,
+                            measuredFps = measuredFps,
+                            onBack = viewModel::navigateBack,
+                            onToggleLanguage = viewModel::toggleLanguage,
+                            onPlayGame = viewModel::launchArcadeGame,
+                            onToggleFavorite = viewModel::toggleFavoriteGame,
+                            onOpenMissions = { viewModel.navigate(VrDestination.MISSIONS) },
+                        )
+
+                        VrDestination.ARCADE_GAME -> {
+                            val activeGame = VrGameCatalog.byId(activeArcadeGameId)
+                            val savedBest = remember(settings.gameBestScoresCsv, activeGame.id) {
+                                settings.gameBestScoresCsv.split(',')
+                                    .firstOrNull { it.startsWith("${activeGame.id}:") }
+                                    ?.substringAfter(':')?.toIntOrNull() ?: 0
+                            }
+                            ArcadeGameScreen(
+                                game = activeGame,
+                                bestScore = savedBest,
+                                soundEnabled = settings.kopaSoundEnabled,
+                                spatialEnabled = settings.spatialAudioEnabled,
+                                reverbMix = settings.spatialReverbMix,
+                                roomPreset = settings.spatialRoomPreset,
+                                headPose = headPose,
+                                measuredFps = measuredFps,
+                                onBack = viewModel::navigateBack,
+                                onToggleLanguage = viewModel::toggleLanguage,
+                                onSessionFinished = viewModel::recordArcadeSession,
+                                onDrawStrokeCount = viewModel::recordDrawStrokes,
+                                onHitHaptic = { viewModel.haptics.slice(settings.hapticsEnabled) },
+                                onHazardHaptic = { viewModel.haptics.heavy(settings.hapticsEnabled) },
+                            )
+                        }
+
+                        VrDestination.AIR_DRAW -> AirDrawScreen(
+                            measuredFps = measuredFps,
+                            headPose = headPose,
+                            onBack = viewModel::navigateBack,
+                            onToggleLanguage = viewModel::toggleLanguage,
+                            onStrokeAdded = viewModel::recordDrawStrokes,
+                        )
+
+                        VrDestination.MISSIONS -> MissionsScreen(
+                            settings = settings,
+                            measuredFps = measuredFps,
+                            onBack = viewModel::navigateBack,
+                            onToggleLanguage = viewModel::toggleLanguage,
                         )
 
                         VrDestination.FLOATING_ROOM -> FloatingRoomScreen(
@@ -463,6 +568,8 @@ fun AirXrRoot(
                             onSetRoomPreset = viewModel::setSpatialRoomPreset,
                             onTestSpatialAudio = viewModel::testSpatialAudioPing,
                             onSetEnvironment = viewModel::setEnvironment,
+                            onToggleAutoEnvByTime = viewModel::toggleAutoEnvByTime,
+                            onSelectViewerProfile = viewModel::applyViewerProfile,
                             onToggleDefaultKbBangla = viewModel::toggleDefaultKeyboardBangla,
                         )
                     }

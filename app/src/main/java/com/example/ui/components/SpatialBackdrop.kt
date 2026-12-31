@@ -77,7 +77,7 @@ fun SpatialBackdrop(
                 VrEnvironment.AURORA -> VrAssets.HeroHorizon
                 VrEnvironment.CINEMA -> VrAssets.CinemaBackdrop
                 VrEnvironment.RIVER -> VrAssets.KopaRiver
-                VrEnvironment.OBSIDIAN -> null
+                else -> null
             }
 
             if (drawableRes != null) {
@@ -98,7 +98,8 @@ fun SpatialBackdrop(
                         },
                 )
             } else {
-                ObsidianGridBackdrop(
+                ProceduralEnvironmentBackdrop(
+                    environment = environment,
                     headPose = headPose,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -123,19 +124,42 @@ fun SpatialBackdrop(
 }
 
 @Composable
-private fun ObsidianGridBackdrop(headPose: HeadPose, modifier: Modifier = Modifier) {
+private fun ProceduralEnvironmentBackdrop(
+    environment: VrEnvironment,
+    headPose: HeadPose,
+    modifier: Modifier = Modifier,
+) {
+    val palette = when (environment) {
+        VrEnvironment.NIGHT_STREET -> Triple(Color(0xFF1A0B2E), Color(0xFFFF4DA6).copy(alpha = 0.25f), Color(0xFF22E5FF).copy(alpha = 0.16f))
+        VrEnvironment.FUTURE_PLAZA -> Triple(Color(0xFF041C2C), Color(0xFF22E5FF).copy(alpha = 0.26f), Color(0xFF34F5A4).copy(alpha = 0.14f))
+        VrEnvironment.SUNSET_PENTHOUSE -> Triple(Color(0xFF2D1221), Color(0xFFFF8A50).copy(alpha = 0.30f), Color(0xFFFFC107).copy(alpha = 0.18f))
+        else -> Triple(VoidBlack, AuroraViolet.copy(alpha = 0.20f), AirCyan.copy(alpha = 0.11f))
+    }
     Canvas(modifier = modifier) {
+        val shiftX = (-headPose.yawDeg * 2f)
+        val shiftY = (headPose.pitchDeg * 1.8f)
+        drawRect(color = palette.first)
         drawRect(
             brush = Brush.radialGradient(
-                colors = listOf(AuroraViolet.copy(alpha = 0.20f), VoidBlack),
-                center = Offset(size.width * 0.5f, size.height * 0.35f),
+                colors = listOf(palette.second, Color.Transparent),
+                center = Offset(size.width * 0.5f + shiftX * 0.8f, size.height * 0.36f + shiftY * 0.4f),
                 radius = size.maxDimension * 0.72f,
             ),
         )
-        val shiftX = (-headPose.yawDeg * 2f)
-        val shiftY = (headPose.pitchDeg * 1.8f)
+        if (environment == VrEnvironment.SUNSET_PENTHOUSE) {
+            // Warm glowing horizon sun orb
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(Color(0xFFFFD54F).copy(alpha = 0.55f), Color.Transparent),
+                    center = Offset(size.width * 0.5f + shiftX * 1.2f, size.height * 0.48f),
+                    radius = size.minDimension * 0.38f,
+                ),
+                radius = size.minDimension * 0.38f,
+                center = Offset(size.width * 0.5f + shiftX * 1.2f, size.height * 0.48f),
+            )
+        }
         val gridSpacing = 72f
-        val lineColor = AirCyan.copy(alpha = 0.11f)
+        val lineColor = palette.third
         var x = (shiftX % gridSpacing) - gridSpacing
         while (x < size.width + gridSpacing) {
             drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)

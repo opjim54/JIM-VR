@@ -14,15 +14,18 @@ import com.example.core.SettingsStore
 import com.example.core.SpatialRoomPreset
 import com.example.core.SpatialWindowState
 import com.example.core.TranslationHistoryEntity
+import com.example.core.ViewerCatalog
 import com.example.core.VrAppId
 import com.example.core.VrDestination
 import com.example.core.VrEnvironment
+import com.example.core.VrGameInfo
 import com.example.core.VrNoteEntity
 import com.example.core.VrSettings
 import com.example.engine.HeadTrackerEngine
 import com.example.engine.OnubadTranslator
 import com.example.engine.SpatialAudioEngine
 import com.example.engine.VrHaptics
+import java.util.Calendar
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -77,6 +80,9 @@ class AirXrViewModel(application: Application) : AndroidViewModel(application) {
     private val _lastTranslation = MutableStateFlow("")
     val lastTranslation: StateFlow<String> = _lastTranslation.asStateFlow()
 
+    private val _activeArcadeGameId = MutableStateFlow("rhythm")
+    val activeArcadeGameId: StateFlow<String> = _activeArcadeGameId.asStateFlow()
+
     private var nextZ = 10
 
     init {
@@ -91,11 +97,136 @@ class AirXrViewModel(application: Application) : AndroidViewModel(application) {
     fun navigate(dest: VrDestination) {
         haptics.click(settings.value.hapticsEnabled)
         _destination.value = dest
+        if (dest != VrDestination.LAUNCHER && dest != VrDestination.SETTINGS && dest != VrDestination.MISSIONS) {
+            recordToolUsed()
+        }
     }
 
     fun navigateBack() {
         haptics.click(settings.value.hapticsEnabled)
-        _destination.value = VrDestination.LAUNCHER
+        _destination.value = when (_destination.value) {
+            VrDestination.ARCADE_GAME -> VrDestination.VR_ARCADE
+            else -> VrDestination.LAUNCHER
+        }
+    }
+
+    fun launchArcadeGame(game: VrGameInfo) {
+        haptics.click(settings.value.hapticsEnabled)
+        if (game.id == "kopa") {
+            _destination.value = VrDestination.KOPA_GAME
+        } else {
+            _activeArcadeGameId.value = game.id
+            _destination.value = VrDestination.ARCADE_GAME
+        }
+    }
+
+    fun applyViewerProfile(viewerId: String) {
+        val profile = ViewerCatalog.byId(viewerId)
+        haptics.click(settings.value.hapticsEnabled)
+        viewModelScope.launch {
+            settingsStore.update {
+                it.copy(
+                    selectedViewerId = profile.id,
+                    ipdMm = profile.recommendedIpd,
+                    fovScale = profile.recommendedFovScale,
+                    barrelDistortion = profile.recommendedBarrel,
+                )
+            }
+        }
+    }
+
+    fun toggleAutoEnvByTime() {
+        haptics.click(settings.value.hapticsEnabled)
+        val nowHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val timeEnv = when (nowHour) {
+            in 5..7 -> VrEnvironment.RIVER
+            in 8..16 -> VrEnvironment.FUTURE_PLAZA
+            in 17..19 -> VrEnvironment.SUNSET_PENTHOUSE
+            else -> VrEnvironment.NIGHT_STREET
+        }
+        viewModelScope.launch {
+            settingsStore.update {
+                val nextAuto = !it.autoEnvByTime
+                it.copy(
+                    autoEnvByTime = nextAuto,
+                    environment = if (nextAuto) timeEnv else it.environment,
+                )
+            }
+        }
+    }
+
+    fun toggleFavoriteGame(gameId: String) {
+        haptics.click(settings.value.hapticsEnabled)
+        viewModelScope.launch {
+            settingsStore.update { current ->
+                val set = current.favoriteGameIdsCsv.split(',').filter { it.isNotBlank() }.toMutableSet()
+                if (!set.add(gameId)) set.remove(gameId)
+                current.copy(favoriteGameIdsCsv = set.joinToString(","))
+            }
+        }
+    }
+
+    fun recordArcadeSession(gameId: String, score: Int) {
+        val earnedXp = (score / 4).coerceAtLeast(15)
+        viewModelScope.launch {
+            val today = currentDayKey()
+            settingsStore.update { current ->
+                val scoresMap = current.gameBestScoresCsv
+                    .split(',')
+                    .mapNotNull { entry ->
+                        val parts = entry.split(':')
+                        if (parts.size == 2) parts[1].toIntOrNull()?.let { parts[0] to it } else null
+                    }
+                    .toMap()
+                    .toMutableMap()
+                val prevBest = scoresMap[gameId] ?: 0
+                if (score > prevBest) scoresMap[gameId] = score
+                val sameDay = current.dailyMissionsDay == today
+                current.copy(
+                    xpPoints = current.xpPoints + earnedXp,
+                    totalGamesPlayed = current.totalGamesPlayed + 1,
+                    dailyMissionsDay = today,
+                    dailyGamesPlayed = (if (sameDay) current.dailyGamesPlayed else 0) + 1,
+                    gameBestScoresCsv = scoresMap.entries.joinToString(",") { "${it.key}:${it.value}" },
+                    kopaBestScore = if (gameId == "kopa") maxOf(current.kopaBestScore, score) else current.kopaBestScore,
+                )
+            }
+        }
+    }
+
+    fun recordDrawStrokes(count: Int) {
+        viewModelScope.launch {
+            val today = currentDayKey()
+            settingsStore.update { current ->
+                val sameDay = current.dailyMissionsDay == today
+                val prev = if (sameDay) current.dailyDrawStrokes else 0
+                current.copy(
+                    dailyMissionsDay = today,
+                    dailyDrawStrokes = maxOf(prev, count),
+                    xpPoints = current.xpPoints + if (count > prev && count <= 5) 10 else 0,
+                )
+            }
+        }
+    }
+
+    private fun recordToolUsed() {
+        viewModelScope.launch {
+            val today = currentDayKey()
+            settingsStore.update { current ->
+                val sameDay = current.dailyMissionsDay == today
+                val nextCount = (if (sameDay) current.dailyToolsUsed else 0) + 1
+                current.copy(
+                    dailyMissionsDay = today,
+                    dailyToolsUsed = nextCount.coerceAtMost(10),
+                    xpPoints = current.xpPoints + if (nextCount <= 3) 8 else 0,
+                )
+            }
+        }
+    }
+
+    private fun currentDayKey(): String {
+        val cal = Calendar.getInstance()
+        return "${cal.get(Calendar.YEAR)}-${cal.get(Calendar.DAY_OF_YEAR)}"
     }
 
     fun updateMeasuredFps(fps: Int) {
@@ -284,6 +415,7 @@ class AirXrViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveKopaProgress(score: Int, level: Int) {
         val s = settings.value
+        recordArcadeSession("kopa", score)
         if (score > s.kopaBestScore || level > s.kopaMaxLevel) {
             viewModelScope.launch {
                 settingsStore.update {

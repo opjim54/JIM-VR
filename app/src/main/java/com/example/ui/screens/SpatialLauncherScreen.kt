@@ -26,12 +26,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Handyman
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -118,15 +121,41 @@ fun SpatialLauncherScreen(
     onTogglePassthrough: () -> Unit,
     onToggleSpatialAudio: () -> Unit,
     onToggleRecording: () -> Unit,
+    onVoiceCommand: () -> Unit,
     onRecenter: () -> Unit,
 ) {
     val s = LocalStrings.current
     val brand = LocalBrandName.current
+    val isBn = settings.language == com.example.core.AppLanguage.BN
 
     val items = listOf(
+        LauncherItem(
+            VrDestination.VR_ARCADE,
+            if (isBn) "VR আর্কেড (৫০)" else "VR Arcade (50)",
+            if (isBn) "কোপা + ৪৯টি বিল্ট-ইন গেম" else "Kopa + 49 built-in games",
+            Icons.Filled.SportsEsports,
+            SunriseGold,
+            "tile_arcade",
+        ),
         LauncherItem(VrDestination.FLOATING_ROOM, s.appMultitask, s.appMultitaskSub, Icons.Filled.Layers, AirCyan, "tile_room"),
         LauncherItem(VrDestination.CINEMA, s.appCinema, s.appCinemaSub, Icons.Filled.Movie, AuroraViolet, "tile_cinema"),
-        LauncherItem(VrDestination.KOPA_GAME, s.appKopa, s.appKopaSub, Icons.Filled.SportsEsports, SunriseGold, "tile_kopa"),
+        LauncherItem(VrDestination.KOPA_GAME, s.appKopa, s.appKopaSub, Icons.Filled.SportsEsports, CoralAlert, "tile_kopa"),
+        LauncherItem(
+            VrDestination.AIR_DRAW,
+            if (isBn) "এয়ার ড্র 3D" else "Air Draw 3D",
+            if (isBn) "নিওন স্প্যাশিয়াল পেইন্ট" else "Neon spatial painting",
+            Icons.Filled.Brush,
+            Color(0xFFFF59C7),
+            "tile_airdraw",
+        ),
+        LauncherItem(
+            VrDestination.MISSIONS,
+            if (isBn) "মিশন ও XP" else "Missions & XP",
+            if (isBn) "লেভেল ${(settings.xpPoints / 250) + 1} • ${settings.xpPoints} XP" else "Lv ${(settings.xpPoints / 250) + 1} • ${settings.xpPoints} XP",
+            Icons.Filled.EmojiEvents,
+            SunriseGold,
+            "tile_missions",
+        ),
         LauncherItem(VrDestination.ONUBAD, s.appOnubad, s.appOnubadSub, Icons.Filled.Translate, EmeraldLive, "tile_onubad"),
         LauncherItem(VrDestination.BROWSER, s.appBrowser, s.appBrowserSub, Icons.Filled.Public, SkyGlow, "tile_browser"),
         LauncherItem(VrDestination.YOUTUBE, s.appYoutube, s.appYoutubeSub, Icons.Filled.SmartDisplay, CoralAlert, "tile_youtube"),
@@ -352,6 +381,14 @@ fun SpatialLauncherScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         val recTime = "%02d:%02d".format(recordingSeconds / 60, recordingSeconds % 60)
+                        QuickControlChip(
+                            label = if (isBn) "ভয়েস" else "Voice",
+                            icon = Icons.Filled.Mic,
+                            active = false,
+                            accent = SunriseGold,
+                            tag = "quick_voice_cmd",
+                            onClick = onVoiceCommand,
+                        )
                         QuickControlChip(
                             label = if (isRecording) "${s.recLabel} $recTime" else s.recStart,
                             icon = Icons.Filled.FiberManualRecord,

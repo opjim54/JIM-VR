@@ -12,15 +12,19 @@
 ## Key Features
 
 - **Zero-Shizuku Native XR Workspace** — Works out of the box without ADB, root, or Shizuku permissions.
-- **60 FPS SBS Stereo Optics & Barrel Distortion** — Auto-landscape lock in SBS VR mode with hardware-accelerated AGSL lens barrel distortion (`StereoVrWrapper`), IPD & distortion calibration.
+- **VR Arcade (50 Built-In Playable Games)** — Flagship **Kopa Katana** plus all **49 built-in games** (Rhythm Saber, Fruit Ninja VR, Slow Time, Drone Hunter, Mini Golf, Sky Plank, Cliff Climb, Falling Blocks, Bomb Defusal, Spy Vault, Archery, Bowling, Kayak, Wingsuit, and more) with search, categories, favorites, best scores, synthesized SFX, and XP rewards.
+- **RealityLenses (46 VR Headset Presets)** — One-tap optical calibration profiles for Google Cardboard, Daydream, Gear VR, VR Box, Shinecon, BOBOVR, Zeiss, Xiaomi, Destek, and more.
+- **60 FPS SBS Stereo Optics & Barrel Distortion** — Auto-landscape lock in SBS VR mode with hardware-accelerated AGSL lens barrel distortion (`StereoVrWrapper`), IPD & FOV calibration.
+- **Air Draw 3D Studio** — Paint glowing neon, tube, and ribbon strokes floating in parallax 3D space with color palette, brush width slider, undo, and clear.
+- **Missions, Streaks & Achievements** — Track XP, levels, daily missions, day streaks, and unlockable achievements right inside VR.
+- **Offline Bilingual Voice Commands** — One-tap Android speech recognition supporting English, বাংলা, and Banglish navigation commands (no cloud AI or extra mic permissions required).
 - **Bare-Hand Control & Gaze-Pinch Everywhere** — Lightweight 60 FPS CameraX motion/hand tracking combined with head-gyroscope cursor + dwell/pinch selection across all interactive controls.
 - **Floating Multi-Window Spatial Room** — Open and arrange built-in spatial apps (Notes, Web Browser, Media/Files, Camera OCR, Cinema, Kopa Game) in a 3D head-tracked floating room.
 - **Virtual Cinema Theater Mode** — Immersive theater environment with adjustable curved virtual screen size, ambient spatial lighting, and safe WebView/media playback.
 - **Spatial 3D Audio Reverb Engine** — Toggleable 3D room/hall reverb simulation (`SpatialAudioEngine`) enhancing virtual cinema, media, and ambient soundscapes.
 - **Onubad Live Camera OCR Translator** — Real-time on-device ML Kit text recognition paired with instant English ↔ বাংলা translation (`OnubadOcrPanel`).
-- **Kopa Katana VR Mini-Game** — Interactive motion/swipe katana slashing game with multi-level progression and synthesized procedural sound effects.
 - **Built-in VR Screen Recorder** — Record your VR sessions cleanly via foreground `MediaProjection` (`VrRecordingService`) directly from inside the workspace.
-- **Instant Bilingual UI (English / বাংলা)** — Starts in English with one-tap switching that immediately converts every screen, label, guide, and dialog into বাংলা (and back).
+- **Instant Bilingual UI (English / বাংলা) & Auto Environments** — Starts in English with one-tap switching to বাংলা, plus 7 VR environments including **Night Street**, **Future Plaza**, and **Sunset Penthouse** with optional auto time-of-day switching.
 
 ---
 
