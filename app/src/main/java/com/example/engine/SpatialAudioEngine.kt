@@ -213,6 +213,50 @@ class SpatialAudioEngine {
         }
     }
 
+    fun playDirectionalSfx(
+        freqStart: Double,
+        freqEnd: Double,
+        durationMs: Int,
+        sourceAzimuthDeg: Float,
+        headYawDeg: Float,
+        enabled: Boolean,
+        reverbMix: Float,
+        preset: SpatialRoomPreset,
+        masterVolume: Float = 0.9f,
+    ) {
+        if (!enabled && masterVolume <= 0.01f) return
+        scope.launch {
+            val relDeg = ((sourceAzimuthDeg - headYawDeg + 540f) % 360f) - 180f
+            val pan = (relDeg / 75f).coerceIn(-0.88f, 0.88f)
+            val tailMs = if (enabled && reverbMix > 0.04f) 380 else 0
+            val totalFrames = (sampleRate * (durationMs + tailMs)) / 1000
+            val toneFrames = ((sampleRate * durationMs) / 1000).coerceAtLeast(1)
+            val left = FloatArray(totalFrames)
+            val right = FloatArray(totalFrames)
+            val gainL = ((1f - pan) * 0.5f).coerceIn(0.10f, 0.95f)
+            val gainR = ((1f + pan) * 0.5f).coerceIn(0.10f, 0.95f)
+            var phase = 0.0
+            for (i in 0 until toneFrames) {
+                val t = i.toDouble() / toneFrames.toDouble()
+                val freq = freqStart + (freqEnd - freqStart) * t
+                val env = exp(-t * 4.5) * (if (t < 0.05) t / 0.05 else 1.0)
+                phase += 2.0 * PI * freq / sampleRate
+                val sample = (sin(phase) * env * 0.34 * masterVolume.coerceIn(0f, 1f)).toFloat()
+                left[i] = sample * gainL
+                right[i] = sample * gainR
+            }
+            if (enabled && reverbMix > 0.04f) {
+                applyStereoReverbTail(left, right, reverbMix.coerceIn(0f, 1f), preset)
+            }
+            val pcm = ShortArray(totalFrames * 2)
+            for (i in 0 until totalFrames) {
+                pcm[i * 2] = (left[i].coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort()
+                pcm[i * 2 + 1] = (right[i].coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort()
+            }
+            playStereoPcm(pcm)
+        }
+    }
+
     fun releaseSessionEffects() {
         runCatching { envReverb?.release() }
         envReverb = null

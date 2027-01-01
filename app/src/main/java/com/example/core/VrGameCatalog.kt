@@ -46,7 +46,7 @@ data class VrGameInfo(
 
 /**
  * Complete JIM VR Arcade Catalog:
- * Flagship Kopa + all 49 built-in games adapted from JimXRold (50 playable titles total!).
+ * Flagship Kopa + 48 original built-in games (49 legacy IDs) + 7 flagship additions = 56 playable titles total!
  */
 object VrGameCatalog {
     val all: List<VrGameInfo> = listOf(
@@ -259,6 +259,36 @@ object VrGameCatalog {
             "Sketch, leave glowing doodles, and explore a calm shared-style lounge.",
             "শান্ত ভার্চুয়াল লাউঞ্জে উজ্জ্বল ডুডল এঁকে ও ঘুরে দেখুন।",
             0xFF34F5A4, 0xFF9172FF, "Lounge", "লাউঞ্জ"),
+
+        // Upgraded Flagship Additions (7) — preserves all 50 original game IDs above
+        VrGameInfo("chess", "Grandmaster Chess", "গ্র্যান্ডমাস্টার দাবা", GameCategory.PUZZLE, ArcadeEngineKind.PUZZLE_LOGIC,
+            "Full 8×8 legal Chess with castling, promotion, checkmate & 2-ply AI opponent.",
+            "ক্যাসলিং, প্রমোশন, চেকমেট ও স্মার্ট AI সহ পূর্ণাঙ্গ দাবা খেলা।",
+            0xFFFFBC52, 0xFF22E5FF, "Chess AI", "দাবা AI"),
+        VrGameInfo("drone_sim", "Drone Simulator", "ড্রোন সিমুলেটর", GameCategory.ADVENTURE, ArcadeEngineKind.CLIMB_LOCOMOTION,
+            "Pilot a responsive quadcopter through illuminated canyon gates with tilt control.",
+            "হেড টিল্ট ও টাচ দিয়ে উজ্জ্বল গেটের ভেতর দিয়ে ড্রোন উড়ান।",
+            0xFF9172FF, 0xFF22E5FF, "Flight", "ফ্লাইট"),
+        VrGameInfo("space_shooter", "Space Shooter", "স্পেস শুটার", GameCategory.ACTION, ArcadeEngineKind.AIM_SHOOTER,
+            "Defend the star lane against waves of alien interceptors with rapid plasma cannons.",
+            "প্লাজমা কামান দিয়ে মহাকাশ শত্রুদের তরঙ্গ ধ্বংস করুন।",
+            0xFF22E5FF, 0xFFFF6178, "Arcade", "আর্কেড"),
+        VrGameInfo("flying_sim", "Flying Simulator", "ফ্লাইং সিমুলেটর", GameCategory.ADVENTURE, ArcadeEngineKind.CLIMB_LOCOMOTION,
+            "Soar above floating cloud gates with gentle pitch and bank controls.",
+            "মেঘের গেট ভেদ করে আকাশে উড়ে বেড়ান।",
+            0xFFFFBC52, 0xFF42A5F5, "Soar", "উড়াল"),
+        VrGameInfo("memory_puzzle", "Memory Puzzle", "মেমোরি পাজল", GameCategory.PUZZLE, ArcadeEngineKind.PUZZLE_LOGIC,
+            "Flip glowing spatial cards and match all 8 pairs in the fewest moves.",
+            "উজ্জ্বল কার্ড উল্টে সবচেয়ে কম চালে ৮ জোড়া মিলান।",
+            0xFF34F5A4, 0xFF22E5FF, "Pairs", "জোড়া"),
+        VrGameInfo("escape_room", "Escape Room", "এস্কেপ রুম", GameCategory.PUZZLE, ArcadeEngineKind.PUZZLE_LOGIC,
+            "Solve the 3-stage vault chain: wires, keypad cipher & laser mirror alignment.",
+            "তার কাটা, কোড ক্র্যাক ও লেজার আয়না মিলিয়ে ভল্ট থেকে বের হন।",
+            0xFFFF59C7, 0xFFFFBC52, "3 Stages", "৩ ধাপ"),
+        VrGameInfo("physics_puzzle", "Physics Puzzle", "ফিজিক্স পাজল", GameCategory.PUZZLE, ArcadeEngineKind.PUZZLE_LOGIC,
+            "Pull back and launch shots to collapse the stacked golden tower in 5 tries.",
+            "৫টি শটে সোনালি ব্লক টাওয়ার ভেঙে ফেলুন।",
+            0xFFFFBC52, 0xFF34F5A4, "Tower", "টাওয়ার"),
     )
 
     val count: Int get() = all.size

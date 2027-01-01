@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,15 +32,17 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.core.HandCursorState
 import com.example.ui.theme.AirCyan
+import com.example.ui.theme.AuroraViolet
 import com.example.ui.theme.EmeraldLive
 import com.example.ui.theme.SunriseGold
 import com.example.ui.theme.VoidBlack
 
-// Real AGSL Barrel Distortion + Subtle Chromatic Dispersion VR Lens Shader (Android 13+ / API 33+)
+// Upgraded AGSL Barrel Distortion + Configurable Chromatic Aberration Correction Shader (API 33+)
 private const val BARREL_LENS_AGSL = """
 uniform shader content;
 uniform float2 resolution;
 uniform float strength;
+uniform float caStrength;
 
 half4 main(float2 fragCoord) {
     float2 uv = (fragCoord / resolution) * 2.0 - 1.0;
@@ -47,9 +50,9 @@ half4 main(float2 fragCoord) {
     float k = 1.0 + strength * r2 + (strength * 0.35) * r2 * r2;
     float2 warped = uv * k;
     if (abs(warped.x) > 1.0 || abs(warped.y) > 1.0) {
-        return half4(0.02, 0.035, 0.067, 1.0);
+        return half4(0.015, 0.025, 0.052, 1.0);
     }
-    float ca = strength * 0.018 * r2;
+    float ca = caStrength * r2;
     float2 uvR = (uv * (k + ca) * 0.5 + 0.5) * resolution;
     float2 uvG = (warped * 0.5 + 0.5) * resolution;
     float2 uvB = (uv * (k - ca) * 0.5 + 0.5) * resolution;
@@ -61,8 +64,9 @@ half4 main(float2 fragCoord) {
 """
 
 /**
- * Renders stereoscopic side-by-side (SBS) lens framing with real AGSL barrel distortion
- * (on API 33+) and crisp curved vignette fallback on older Android versions.
+ * Renders stereoscopic side-by-side (SBS) lens framing with AGSL barrel distortion + chromatic
+ * aberration correction (API 33+), eye alignment X/Y offsets, adjustable screen separation,
+ * and synchronized hand/gaze reticle INSIDE BOTH eye viewports!
  */
 @Composable
 fun StereoVrFrame(
@@ -73,6 +77,10 @@ fun StereoVrFrame(
     barrelDistortion: Float,
     handCursor: HandCursorState,
     showHandReticle: Boolean,
+    chromaticCorrection: Float = 0.018f,
+    screenSeparationDp: Float = 3f,
+    eyeAlignOffsetX: Float = 0f,
+    eyeAlignOffsetY: Float = 0f,
     content: @Composable () -> Unit,
 ) {
     val ipdShift = (ipdMm - 63f) * 0.9f
@@ -83,33 +91,37 @@ fun StereoVrFrame(
     ) {
         if (sbsEnabled) {
             Row(modifier = Modifier.fillMaxSize()) {
-                androidx.compose.runtime.CompositionLocalProvider(LocalIsSecondaryVrEye provides false) {
+                CompositionLocalProvider(LocalIsSecondaryVrEye provides false) {
                     LensEyeViewport(
-                        ipdShift = -ipdShift,
+                        ipdShift = -ipdShift + eyeAlignOffsetX,
+                        offsetY = eyeAlignOffsetY,
                         fovScale = fovScale,
                         lensVignette = lensVignette,
                         barrelDistortion = barrelDistortion,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
+                        chromaticCorrection = chromaticCorrection,
+                        handCursor = handCursor,
+                        showHandReticle = showHandReticle,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
                         content = content,
                     )
                 }
                 Box(
                     modifier = Modifier
-                        .width(3.dp)
+                        .width(screenSeparationDp.coerceIn(0f, 18f).dp)
                         .fillMaxHeight()
                         .background(VoidBlack),
                 )
-                androidx.compose.runtime.CompositionLocalProvider(LocalIsSecondaryVrEye provides true) {
+                CompositionLocalProvider(LocalIsSecondaryVrEye provides true) {
                     LensEyeViewport(
-                        ipdShift = ipdShift,
+                        ipdShift = ipdShift + eyeAlignOffsetX,
+                        offsetY = eyeAlignOffsetY,
                         fovScale = fovScale,
                         lensVignette = lensVignette,
                         barrelDistortion = barrelDistortion,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
+                        chromaticCorrection = chromaticCorrection,
+                        handCursor = handCursor,
+                        showHandReticle = showHandReticle,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
                         content = content,
                     )
                 }
@@ -125,48 +137,11 @@ fun StereoVrFrame(
             ) {
                 content()
                 if (lensVignette > 0.05f) {
-                    LensVignetteOverlay(strength = lensVignette * 0.35f)
+                    LensVignetteOverlay(strength = lensVignette * 0.28f)
                 }
-            }
-        }
-
-        if (showHandReticle && handCursor.isDetected) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val cx = handCursor.normX * size.width
-                val cy = handCursor.normY * size.height
-                val color = when {
-                    handCursor.isPinching -> EmeraldLive
-                    handCursor.dwellProgress > 0.08f -> SunriseGold
-                    else -> AirCyan
+                if (showHandReticle && handCursor.isDetected) {
+                    SpatialReticleOverlay(handCursor = handCursor)
                 }
-                val radius = if (handCursor.isPinching) 18f else 26f
-                drawCircle(
-                    color = color.copy(alpha = 0.22f),
-                    radius = radius * 1.9f,
-                    center = Offset(cx, cy),
-                )
-                drawCircle(
-                    color = color,
-                    radius = radius,
-                    center = Offset(cx, cy),
-                    style = Stroke(width = if (handCursor.isPinching) 5f else 3f),
-                )
-                if (handCursor.dwellProgress > 0.02f) {
-                    drawArc(
-                        color = SunriseGold,
-                        startAngle = -90f,
-                        sweepAngle = (handCursor.dwellProgress.coerceIn(0f, 1f)) * 360f,
-                        useCenter = false,
-                        topLeft = Offset(cx - radius - 10f, cy - radius - 10f),
-                        size = Size((radius + 10f) * 2f, (radius + 10f) * 2f),
-                        style = Stroke(width = 6f, cap = StrokeCap.Round),
-                    )
-                }
-                drawCircle(
-                    color = color,
-                    radius = 5f,
-                    center = Offset(cx, cy),
-                )
             }
         }
     }
@@ -175,9 +150,13 @@ fun StereoVrFrame(
 @Composable
 private fun LensEyeViewport(
     ipdShift: Float,
+    offsetY: Float,
     fovScale: Float,
     lensVignette: Float,
     barrelDistortion: Float,
+    chromaticCorrection: Float,
+    handCursor: HandCursorState,
+    showHandReticle: Boolean,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -190,7 +169,7 @@ private fun LensEyeViewport(
         }
     }
 
-    val composeEffect = remember(runtimeShader, eyeSize, barrelDistortion) {
+    val composeEffect = remember(runtimeShader, eyeSize, barrelDistortion, chromaticCorrection) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             runtimeShader != null &&
             eyeSize.width > 16 &&
@@ -200,6 +179,7 @@ private fun LensEyeViewport(
             runCatching {
                 runtimeShader.setFloatUniform("resolution", eyeSize.width.toFloat(), eyeSize.height.toFloat())
                 runtimeShader.setFloatUniform("strength", barrelDistortion.coerceIn(0f, 0.45f))
+                runtimeShader.setFloatUniform("caStrength", chromaticCorrection.coerceIn(0f, 0.05f))
                 RenderEffect.createRuntimeShaderEffect(runtimeShader, "content").asComposeRenderEffect()
             }.getOrNull()
         } else {
@@ -215,11 +195,55 @@ private fun LensEyeViewport(
                 scaleX = fovScale.coerceIn(0.84f, 1.15f)
                 scaleY = fovScale.coerceIn(0.84f, 1.15f)
                 translationX = ipdShift
+                translationY = offsetY
                 renderEffect = composeEffect
             },
     ) {
         content()
         LensVignetteOverlay(strength = lensVignette)
+        if (showHandReticle && handCursor.isDetected) {
+            SpatialReticleOverlay(handCursor = handCursor)
+        }
+    }
+}
+
+@Composable
+private fun SpatialReticleOverlay(handCursor: HandCursorState) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val cx = handCursor.normX * size.width
+        val cy = handCursor.normY * size.height
+        val color = when {
+            handCursor.isPinching -> EmeraldLive
+            handCursor.palmMenuProgress > 0.05f -> AuroraViolet
+            handCursor.dwellProgress > 0.08f -> SunriseGold
+            else -> AirCyan
+        }
+        val radius = if (handCursor.isPinching) 15f else 22f
+        drawCircle(color = color.copy(alpha = 0.22f), radius = radius * 1.9f, center = Offset(cx, cy))
+        drawCircle(color = color, radius = radius, center = Offset(cx, cy), style = Stroke(width = if (handCursor.isPinching) 5f else 3f))
+        if (handCursor.dwellProgress > 0.02f) {
+            drawArc(
+                color = SunriseGold,
+                startAngle = -90f,
+                sweepAngle = handCursor.dwellProgress.coerceIn(0f, 1f) * 360f,
+                useCenter = false,
+                topLeft = Offset(cx - radius - 9f, cy - radius - 9f),
+                size = Size((radius + 9f) * 2f, (radius + 9f) * 2f),
+                style = Stroke(width = 5f, cap = StrokeCap.Round),
+            )
+        }
+        if (handCursor.palmMenuProgress > 0.04f) {
+            drawArc(
+                color = AuroraViolet,
+                startAngle = -90f,
+                sweepAngle = handCursor.palmMenuProgress.coerceIn(0f, 1f) * 360f,
+                useCenter = false,
+                topLeft = Offset(cx - radius - 16f, cy - radius - 16f),
+                size = Size((radius + 16f) * 2f, (radius + 16f) * 2f),
+                style = Stroke(width = 4f, cap = StrokeCap.Round),
+            )
+        }
+        drawCircle(color = color, radius = 4.5f, center = Offset(cx, cy))
     }
 }
 

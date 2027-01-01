@@ -253,7 +253,12 @@ fun SafeWebView(
                             // Ignore benign sub-resource errors cleanly without crashing
                         }
                     }
-                    webChromeClient = WebChromeClient()
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onPermissionRequest(request: android.webkit.PermissionRequest?) {
+                            // Grant WebGL / WebXR / media capture safely within WebView bounds when requested
+                            runCatching { request?.grant(request.resources) }
+                        }
+                    }
                     loadUrl(url)
                     activeWebView = this
                     onWebViewReady(this)

@@ -2,14 +2,12 @@ package com.example.ui.screens
 
 import android.annotation.SuppressLint
 import android.net.Uri
-import android.webkit.WebChromeClient
 import android.webkit.WebView
-import android.webkit.WebViewClient
-import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -28,7 +26,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,17 +40,23 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SurroundSound
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -69,32 +72,52 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.text.CueGroup
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import coil.compose.AsyncImage
 import com.example.core.AmbientLightTone
 import com.example.core.CinemaEnvPreset
+import com.example.core.CinemaProjectionMode
+import com.example.core.CinemaTheaterPreset
 import com.example.core.HeadPose
-import com.example.core.LocalBrandName
+import com.example.core.LocalLanguage
 import com.example.core.LocalStrings
+import com.example.core.UiCopy
 import com.example.core.VrAssets
 import com.example.core.VrSettings
 import com.example.engine.SpatialAudioEngine
+import com.example.ui.cinema.VrVideoSurfaceView
+import com.example.ui.components.LocalIsSecondaryVrEye
+import com.example.ui.components.SafeWebView
 import com.example.ui.components.VrGlassCard
 import com.example.ui.components.VrTopBar
 import com.example.ui.theme.AirCyan
@@ -108,7 +131,13 @@ import com.example.ui.theme.MistGrey
 import com.example.ui.theme.SpatialMonoFamily
 import com.example.ui.theme.SunriseGold
 import com.example.ui.theme.VoidBlack
+import kotlinx.coroutines.delay
 
+/**
+ * Upgraded Premium VR Cinema powered by Media3 ExoPlayer + OpenGL ES curved/stereo/180°/360° mesh.
+ * Preserves existing streaming WebView hub, ambient glow tones, and spatial reverb controls.
+ */
+@OptIn(UnstableApi::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun CinemaModeScreen(
@@ -126,136 +155,203 @@ fun CinemaModeScreen(
     onSetCinemaEnv: (CinemaEnvPreset) -> Unit,
     onSetAmbientTone: (AmbientLightTone) -> Unit,
     onSetAmbientIntensity: (Float) -> Unit,
+    onSetTheaterPreset: (CinemaTheaterPreset) -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
+    val context = LocalContext.current
     val s = LocalStrings.current
-    val brand = LocalBrandName.current
+    val lang = LocalLanguage.current
+    val isSecondaryEye = LocalIsSecondaryVrEye.current
 
-    var screenScale by remember { mutableFloatStateOf(0.95f) }
-    var dimmer by remember { mutableFloatStateOf(0.28f) }
-    var curved by remember { mutableStateOf(true) }
-    var playing by remember { mutableStateOf(true) }
+    var projectionMode by remember { mutableStateOf(CinemaProjectionMode.CURVED_2D) }
+    var screenSize by remember { mutableFloatStateOf(1.0f) }
+    var screenDistance by remember { mutableFloatStateOf(3.1f) }
+    var screenCurvature by remember { mutableFloatStateOf(0.55f) }
+    var offsetX by remember { mutableFloatStateOf(0f) }
+    var offsetY by remember { mutableFloatStateOf(0f) }
+    var dimmer by remember { mutableFloatStateOf(0.24f) }
+    var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
+    var cinemaVolume by remember { mutableFloatStateOf(settings.masterVolume) }
     var showControls by remember { mutableStateOf(true) }
+    var fullscreenTheater by remember { mutableStateOf(false) }
+
     var streamMode by remember { mutableStateOf(false) }
     var streamInput by remember { mutableStateOf("https://m.youtube.com") }
     var activeStreamUrl by remember { mutableStateOf("https://m.youtube.com") }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
-    LaunchedEffect(settings.spatialAudioEnabled, settings.spatialReverbMix, settings.spatialRoomPreset) {
-        spatialAudio.updateMediaEffect(
-            enabled = settings.spatialAudioEnabled,
-            mix = settings.spatialReverbMix,
-            preset = settings.spatialRoomPreset,
-        )
+    var subtitleUri by remember { mutableStateOf<Uri?>(null) }
+    var activeSubtitleText by remember { mutableStateOf("") }
+    var isPlaying by remember { mutableStateOf(false) }
+    var positionMs by remember { mutableLongStateOf(0L) }
+    var durationMs by remember { mutableLongStateOf(0L) }
+    var audioTracks by remember { mutableStateOf<List<Pair<String, Tracks.Group>>>(emptyList()) }
+    var subtitleTracks by remember { mutableStateOf<List<Pair<String, Tracks.Group>>>(emptyList()) }
+    var glSurfaceRef by remember { mutableStateOf<VrVideoSurfaceView?>(null) }
+
+    val exoPlayer = remember(isSecondaryEye) {
+        if (isSecondaryEye) null else ExoPlayer.Builder(context).build()
     }
 
-    DisposableEffect(Unit) {
+    // Track ExoPlayer cues, tracks, and state
+    DisposableEffect(exoPlayer) {
+        val player = exoPlayer ?: return@DisposableEffect onDispose {}
+        val analyticsListener = object : AnalyticsListener {
+            override fun onAudioSessionIdChanged(eventTime: AnalyticsListener.EventTime, audioSessionId: Int) {
+                spatialAudio.attachToMediaSession(
+                    audioSessionId = audioSessionId,
+                    enabled = settings.spatialAudioEnabled,
+                    mix = settings.spatialReverbMix,
+                    preset = settings.spatialRoomPreset,
+                )
+            }
+        }
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                val aud = mutableListOf<Pair<String, Tracks.Group>>()
+                val subs = mutableListOf<Pair<String, Tracks.Group>>()
+                for (group in tracks.groups) {
+                    val label = runCatching {
+                        val fmt = group.getTrackFormat(0)
+                        fmt.label ?: fmt.language?.uppercase() ?: "Track ${aud.size + subs.size + 1}"
+                    }.getOrDefault("Track")
+                    if (group.type == C.TRACK_TYPE_AUDIO) aud.add(label to group)
+                    if (group.type == C.TRACK_TYPE_TEXT) subs.add(label to group)
+                }
+                audioTracks = aud
+                subtitleTracks = subs
+            }
+
+            override fun onCues(cueGroup: CueGroup) {
+                activeSubtitleText = cueGroup.cues.mapNotNull { it.text?.toString() }.joinToString("\n")
+            }
+        }
+        player.addListener(listener)
+        player.addAnalyticsListener(analyticsListener)
         onDispose {
+            player.removeListener(listener)
+            player.removeAnalyticsListener(analyticsListener)
             spatialAudio.releaseSessionEffects()
+            player.release()
         }
     }
 
-    val imagePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-    ) { uri ->
+    // Reload media item when URI or subtitle changes
+    LaunchedEffect(exoPlayer, mediaUri, isVideo, subtitleUri) {
+        val player = exoPlayer ?: return@LaunchedEffect
+        if (mediaUri != null && isVideo && !streamMode) {
+            val builder = MediaItem.Builder().setUri(mediaUri)
+            val sub = subtitleUri
+            if (sub != null) {
+                val mime = if (sub.toString().lowercase().endsWith(".vtt")) MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP
+                builder.setSubtitleConfigurations(
+                    listOf(
+                        MediaItem.SubtitleConfiguration.Builder(sub)
+                            .setMimeType(mime)
+                            .setLanguage("en")
+                            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                            .build(),
+                    ),
+                )
+            }
+            player.setMediaItem(builder.build())
+            player.repeatMode = Player.REPEAT_MODE_ONE
+            player.prepare()
+            player.playWhenReady = true
+            player.volume = cinemaVolume
+            player.playbackParameters = PlaybackParameters(playbackSpeed)
+        }
+    }
+
+    LaunchedEffect(exoPlayer, cinemaVolume, playbackSpeed) {
+        exoPlayer?.volume = cinemaVolume
+        exoPlayer?.playbackParameters = PlaybackParameters(playbackSpeed)
+    }
+
+    LaunchedEffect(settings.spatialAudioEnabled, settings.spatialReverbMix, settings.spatialRoomPreset) {
+        spatialAudio.updateMediaEffect(settings.spatialAudioEnabled, settings.spatialReverbMix, settings.spatialRoomPreset)
+    }
+
+    // Poll timeline position smoothly while playing
+    LaunchedEffect(exoPlayer, isPlaying) {
+        val player = exoPlayer ?: return@LaunchedEffect
+        while (true) {
+            positionMs = player.currentPosition.coerceAtLeast(0L)
+            durationMs = player.duration.takeIf { it > 0 } ?: 0L
+            delay(350L)
+        }
+    }
+
+    // Push live headPose + screen geometry into GL surface renderer
+    LaunchedEffect(projectionMode, settings.sbsVrMode, headPose, screenCurvature, screenDistance, screenSize, offsetX, offsetY) {
+        glSurfaceRef?.updateParams(
+            projection = projectionMode,
+            sbsOutput = settings.sbsVrMode,
+            headPose = headPose,
+            curvature = screenCurvature,
+            distance = screenDistance,
+            screenScale = screenSize,
+            offsetX = offsetX,
+            offsetY = offsetY,
+        )
+    }
+
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            streamMode = false
+            onSetMedia(uri, true)
+        }
+    }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             streamMode = false
             onSetMedia(uri, false)
         }
     }
-
-    val videoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-    ) { uri ->
-        if (uri != null) {
-            streamMode = false
-            onSetMedia(uri, true)
-            playing = true
-        }
+    val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) subtitleUri = uri
     }
 
     val ambientColor = Color(settings.cinemaAmbientTone.colorHex)
     val pulseTransition = rememberInfiniteTransition(label = "cinema_ambient")
     val ambientPulse by pulseTransition.animateFloat(
-        initialValue = 0.78f,
+        initialValue = 0.80f,
         targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(tween(2800, easing = LinearEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Reverse),
         label = "ambient_pulse",
     )
 
     fun normalizeStreamUrl(raw: String): String {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return "https://m.youtube.com"
+        val t = raw.trim()
+        if (t.isEmpty()) return "https://m.youtube.com"
         return when {
-            trimmed.startsWith("https://") -> trimmed
-            trimmed.startsWith("http://") -> trimmed.replaceFirst("http://", "https://")
-            trimmed.contains(".") && !trimmed.contains(" ") -> "https://$trimmed"
-            else -> "https://m.youtube.com/results?search_query=${Uri.encode(trimmed)}"
+            t.startsWith("https://") -> t
+            t.startsWith("http://") -> t.replaceFirst("http://", "https://")
+            t.contains(".") && !t.contains(" ") -> "https://$t"
+            else -> "https://m.youtube.com/results?search_query=${Uri.encode(t)}"
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(VoidBlack)) {
-        // Theater Environment Backdrop
-        when (settings.cinemaEnvPreset) {
-            CinemaEnvPreset.IMAX_THEATER, CinemaEnvPreset.AURORA_LAKE -> {
-                val res = if (settings.cinemaEnvPreset == CinemaEnvPreset.IMAX_THEATER) {
-                    VrAssets.CinemaBackdrop
-                } else {
-                    VrAssets.HeroHorizon
-                }
-                val bgPainter = if (LocalInspectionMode.current) painterResource(res) else null
-                AsyncImage(
-                    model = res,
-                    contentDescription = null,
-                    placeholder = bgPainter,
-                    error = bgPainter,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = 1.14f
-                            scaleY = 1.14f
-                            translationX = (-headPose.yawDeg * 1.2f).coerceIn(-56f, 56f)
-                            translationY = (headPose.pitchDeg * 0.85f).coerceIn(-34f, 34f)
-                        },
-                )
-            }
-            CinemaEnvPreset.VOID_OLED -> {
-                Box(modifier = Modifier.fillMaxSize().background(Color.Black))
-            }
-        }
+    fun isDirectMediaStream(url: String): Boolean {
+        val l = url.lowercase()
+        return l.endsWith(".mp4") || l.endsWith(".m3u8") || l.endsWith(".mpd") || l.endsWith(".webm")
+    }
 
-        // Spatial Ambient Lighting Halo reacting to glow tone & intensity
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val strength = (settings.cinemaAmbientIntensity * ambientPulse).coerceIn(0f, 1f)
-            if (strength > 0.02f) {
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            ambientColor.copy(alpha = 0.42f * strength),
-                            ambientColor.copy(alpha = 0.14f * strength),
-                            Color.Transparent,
-                        ),
-                        center = Offset(size.width * 0.5f, size.height * 0.36f),
-                        radius = size.maxDimension * 0.62f,
-                    ),
-                )
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(Color.Transparent, ambientColor.copy(alpha = 0.18f * strength)),
-                        startY = size.height * 0.62f,
-                        endY = size.height,
-                    ),
-                )
-            }
-        }
-
-        // Theater dimmer overlay
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(VoidBlack.copy(alpha = dimmer.coerceIn(0.05f, 0.90f))),
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        // 5 Rich Theater Environments Backdrop
+        CinemaTheaterBackdrop(
+            preset = settings.cinemaTheaterPreset,
+            ambientColor = ambientColor,
+            glowStrength = settings.cinemaAmbientIntensity * ambientPulse,
+            headPose = headPose,
         )
+
+        // Dimmer overlay
+        Box(modifier = Modifier.fillMaxSize().background(VoidBlack.copy(alpha = dimmer.coerceIn(0f, 0.88f))))
 
         Column(
             modifier = Modifier
@@ -263,145 +359,122 @@ fun CinemaModeScreen(
                 .windowInsetsPadding(WindowInsets.safeDrawing),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            VrTopBar(
-                title = s.cinemaTitle,
-                measuredFps = measuredFps,
-                onBack = onBack,
-                onToggleLanguage = onToggleLanguage,
-                trailing = {
-                    Surface(
-                        shape = CircleShape,
-                        color = if (showControls) ambientColor.copy(alpha = 0.24f) else GlassSurfaceHigh.copy(alpha = 0.85f),
-                        border = BorderStroke(1.dp, if (showControls) ambientColor else GlassBorder),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("cinema_controls_toggle")
-                            .clip(CircleShape)
-                            .clickable { showControls = !showControls },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Icon(Icons.Filled.Tune, contentDescription = null, tint = if (showControls) ambientColor else IceWhite, modifier = Modifier.size(18.dp))
-                            Text(
-                                text = if (showControls) s.cinemaControlsHide else s.cinemaControlsShow,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (showControls) ambientColor else IceWhite,
-                            )
+            if (!fullscreenTheater) {
+                VrTopBar(
+                    title = s.cinemaTitle,
+                    measuredFps = measuredFps,
+                    onBack = onBack,
+                    onToggleLanguage = onToggleLanguage,
+                    trailing = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Surface(
+                                shape = CircleShape,
+                                color = GlassSurfaceHigh.copy(alpha = 0.85f),
+                                border = BorderStroke(1.dp, ambientColor.copy(alpha = 0.55f)),
+                                modifier = Modifier.height(44.dp).clip(CircleShape).clickable {
+                                    fullscreenTheater = true
+                                    showControls = false
+                                },
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                    Icon(Icons.Filled.Fullscreen, contentDescription = "Fullscreen", tint = IceWhite, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = if (showControls) ambientColor.copy(alpha = 0.24f) else GlassSurfaceHigh.copy(alpha = 0.85f),
+                                border = BorderStroke(1.dp, if (showControls) ambientColor else GlassBorder),
+                                modifier = Modifier.height(44.dp).testTag("cinema_controls_toggle").clip(CircleShape).clickable { showControls = !showControls },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(Icons.Filled.Tune, contentDescription = null, tint = if (showControls) ambientColor else IceWhite, modifier = Modifier.size(18.dp))
+                                    Text(if (showControls) s.cinemaControlsHide else s.cinemaControlsShow, style = MaterialTheme.typography.labelLarge, color = if (showControls) ambientColor else IceWhite)
+                                }
+                            }
                         }
-                    }
-                },
-            )
+                    },
+                )
+            }
 
-            // Giant Curved Virtual Screen
+            // Giant Virtual Curved / Stereo / 180° / 360° Screen Viewport
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
+                    .clickable {
+                        if (fullscreenTheater) {
+                            fullscreenTheater = false
+                            showControls = true
+                        }
+                    },
                 contentAlignment = Alignment.Center,
             ) {
-                Surface(
-                    shape = RoundedCornerShape(if (curved) 26.dp else 10.dp),
-                    border = BorderStroke(
-                        width = 1.8.dp,
-                        color = ambientColor.copy(alpha = (0.35f + settings.cinemaAmbientIntensity * 0.5f) * ambientPulse),
-                    ),
-                    shadowElevation = 24.dp,
-                    color = VoidBlack,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 720.dp)
-                        .aspectRatio(16f / 9f)
-                        .graphicsLayer {
-                            scaleX = screenScale
-                            scaleY = screenScale
-                            rotationY = if (curved) (-headPose.yawDeg * 0.26f).coerceIn(-15f, 15f) else 0f
-                            rotationX = (headPose.pitchDeg * 0.14f).coerceIn(-8f, 8f)
-                            cameraDistance = 16f * density
-                        },
-                ) {
-                    when {
-                        streamMode -> {
-                            com.example.ui.components.SafeWebView(
+                when {
+                    streamMode && !isDirectMediaStream(activeStreamUrl) -> {
+                        Box(modifier = Modifier.fillMaxWidth(0.95f).height(260.dp).clip(RoundedCornerShape(20.dp))) {
+                            SafeWebView(
                                 url = activeStreamUrl,
                                 mediaAutoplay = true,
                                 onWebViewReady = { webViewRef = it },
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
-                        mediaUri != null && isVideo && !com.example.ui.components.LocalIsSecondaryVrEye.current -> {
-                            AndroidView(
-                                modifier = Modifier.fillMaxSize(),
-                                factory = { ctx ->
-                                    VideoView(ctx).apply {
-                                        setVideoURI(mediaUri)
-                                        setOnPreparedListener { mp ->
-                                            mp.isLooping = true
-                                            spatialAudio.attachToMediaSession(
-                                                audioSessionId = mp.audioSessionId,
-                                                enabled = settings.spatialAudioEnabled,
-                                                mix = settings.spatialReverbMix,
-                                                preset = settings.spatialRoomPreset,
-                                            )
-                                            if (playing) start()
-                                        }
-                                    }
-                                },
-                                update = { vv ->
-                                    if (playing && !vv.isPlaying) vv.start()
-                                    if (!playing && vv.isPlaying) vv.pause()
-                                },
-                            )
-                        }
-                        mediaUri != null -> {
-                            AsyncImage(
-                                model = mediaUri,
-                                contentDescription = s.cinemaNowPlaying,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                        else -> {
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                val showcasePainter = if (LocalInspectionMode.current) {
-                                    painterResource(VrAssets.HeroHorizon)
-                                } else {
-                                    null
+                    }
+                    mediaUri != null && isVideo && !isSecondaryEye -> {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { ctx ->
+                                VrVideoSurfaceView(ctx) { surf ->
+                                    exoPlayer?.setVideoSurface(surf)
+                                }.also { view ->
+                                    glSurfaceRef = view
+                                    view.updateParams(projectionMode, settings.sbsVrMode, headPose, screenCurvature, screenDistance, screenSize, offsetX, offsetY)
                                 }
+                            },
+                            onRelease = { view ->
+                                exoPlayer?.setVideoSurface(null)
+                                view.releaseResources()
+                                glSurfaceRef = null
+                            },
+                        )
+                    }
+                    mediaUri != null && !isVideo -> {
+                        AsyncImage(
+                            model = mediaUri,
+                            contentDescription = s.cinemaNowPlaying,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize().padding(18.dp),
+                        )
+                    }
+                    else -> {
+                        // Curated Theater Preview Screen
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            border = BorderStroke(1.6.dp, ambientColor.copy(alpha = 0.65f)),
+                            color = VoidBlack,
+                            modifier = Modifier.fillMaxWidth(0.92f).height(220.dp),
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize()) {
                                 AsyncImage(
-                                    model = VrAssets.HeroHorizon,
+                                    model = VrAssets.CinemaBackdrop,
                                     contentDescription = s.cinemaShowcaseTitle,
-                                    placeholder = showcasePainter,
-                                    error = showcasePainter,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize(),
                                 )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            Brush.verticalGradient(
-                                                listOf(Color.Transparent, VoidBlack.copy(alpha = 0.80f)),
-                                            ),
-                                        ),
-                                )
-                                Column(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomStart)
-                                        .padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
+                                Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, VoidBlack.copy(alpha = 0.85f)))))
+                                Column(modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)) {
                                     Text(
-                                        text = "$brand • ${s.cinemaShowcaseTitle}",
+                                        UiCopy.t(lang, "JIM VR IMAX • ${projectionMode.labelEn}", "JIM VR IMAX • ${projectionMode.labelBn}"),
                                         style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.Bold,
                                         color = IceWhite,
                                     )
                                     Text(
-                                        text = s.cinemaShowcaseHint,
+                                        UiCopy.t(lang, "Pick a local video, .srt subtitle, or paste an MP4/HLS/YouTube link.", "ভিডিও, সাবটাইটেল অথবা MP4/HLS/YouTube লিংক নির্বাচন করুন।"),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MistGrey,
                                     )
@@ -410,61 +483,55 @@ fun CinemaModeScreen(
                         }
                     }
                 }
+
+                // Live Subtitle Overlay
+                if (activeSubtitleText.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color.Black.copy(alpha = 0.72f),
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 24.dp, vertical = 14.dp),
+                    ) {
+                        Text(
+                            text = activeSubtitleText,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        )
+                    }
+                }
             }
 
-            // Collapsible Immersive Control Deck
-            AnimatedVisibility(visible = showControls) {
+            // Collapsible Full Control Deck
+            AnimatedVisibility(visible = showControls && !fullscreenTheater) {
                 VrGlassCard(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .widthIn(max = 720.dp)
-                        .height(310.dp)
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    borderColor = ambientColor.copy(alpha = 0.45f),
+                        .widthIn(max = 780.dp)
+                        .height(330.dp)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    borderColor = ambientColor.copy(alpha = 0.48f),
                 ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState()),
+                        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        // Source Switch: Local Media vs Live Stream
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            SourceModePill(
-                                label = s.cinemaLocalTab,
-                                active = !streamMode,
-                                accent = ambientColor,
-                                modifier = Modifier.weight(1f).testTag("cinema_local_tab"),
-                                onClick = { streamMode = false },
-                            )
-                            SourceModePill(
-                                label = s.cinemaStreamTab,
-                                active = streamMode,
-                                accent = ambientColor,
-                                modifier = Modifier.weight(1f).testTag("cinema_stream_tab"),
-                                onClick = { streamMode = true },
-                            )
+                        // Local vs Stream Tabs
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CinemaPill(s.cinemaLocalTab, !streamMode, ambientColor, Modifier.weight(1f)) { streamMode = false }
+                            CinemaPill(s.cinemaStreamTab, streamMode, ambientColor, Modifier.weight(1f)) { streamMode = true }
                         }
 
                         if (streamMode) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
+                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedTextField(
                                     value = streamInput,
                                     onValueChange = { streamInput = it },
                                     placeholder = { Text(s.cinemaStreamUrlHint, color = MistGrey) },
                                     singleLine = true,
                                     colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = ambientColor,
-                                        unfocusedBorderColor = GlassBorder,
-                                        focusedTextColor = IceWhite,
-                                        unfocusedTextColor = IceWhite,
+                                        focusedBorderColor = ambientColor, unfocusedBorderColor = GlassBorder,
+                                        focusedTextColor = IceWhite, unfocusedTextColor = IceWhite,
                                         focusedContainerColor = GlassSurface.copy(alpha = 0.7f),
                                         unfocusedContainerColor = GlassSurface.copy(alpha = 0.5f),
                                     ),
@@ -476,188 +543,174 @@ fun CinemaModeScreen(
                                         val next = normalizeStreamUrl(streamInput)
                                         streamInput = next
                                         activeStreamUrl = next
-                                        webViewRef?.loadUrl(next)
+                                        if (isDirectMediaStream(next)) {
+                                            streamMode = false
+                                            onSetMedia(Uri.parse(next), true)
+                                        } else {
+                                            webViewRef?.loadUrl(next)
+                                        }
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = ambientColor, contentColor = VoidBlack),
                                     shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.height(50.dp).testTag("cinema_stream_load_btn"),
+                                    modifier = Modifier.height(50.dp),
                                 ) {
                                     Icon(Icons.Filled.Public, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text(s.cinemaStreamLoad, fontWeight = FontWeight.Bold)
                                 }
                             }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                listOf(
-                                    "YouTube" to "https://m.youtube.com",
-                                    "Shorts" to "https://m.youtube.com/shorts",
-                                    "NASA Live" to "https://m.youtube.com/@NASA/live",
-                                    "Blender Films" to "https://studio.blender.org/films/",
-                                ).forEach { (label, url) ->
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = GlassSurfaceHigh,
-                                        border = BorderStroke(1.dp, ambientColor.copy(alpha = 0.45f)),
-                                        modifier = Modifier
-                                            .height(48.dp)
-                                            .clip(CircleShape)
-                                            .clickable {
-                                                streamInput = url
-                                                activeStreamUrl = url
-                                                webViewRef?.loadUrl(url)
-                                            },
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
-                                            Text(label, style = MaterialTheme.typography.labelLarge, color = IceWhite)
+                        } else {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = ambientColor, contentColor = VoidBlack),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f).height(44.dp),
+                                ) {
+                                    Icon(Icons.Filled.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(s.cinemaPickVideo, maxLines = 1, fontWeight = FontWeight.Bold)
+                                }
+                                OutlinedButton(
+                                    onClick = { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                    border = BorderStroke(1.dp, IceWhite.copy(alpha = 0.4f)),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.height(44.dp),
+                                ) {
+                                    Icon(Icons.Filled.Image, contentDescription = null, tint = IceWhite, modifier = Modifier.size(18.dp))
+                                }
+                                OutlinedButton(
+                                    onClick = { subtitlePicker.launch(arrayOf("*/*")) },
+                                    border = BorderStroke(1.dp, SunriseGold.copy(alpha = 0.55f)),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.height(44.dp),
+                                ) {
+                                    Icon(Icons.Filled.ClosedCaption, contentDescription = "Subtitles", tint = SunriseGold, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+
+                        // Playback Timeline & Transport
+                        if (exoPlayer != null && mediaUri != null && isVideo && !streamMode) {
+                            val dur = durationMs.coerceAtLeast(1L)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                IconButton(onClick = { exoPlayer.seekTo((positionMs - 10_000L).coerceAtLeast(0L)) }) {
+                                    Icon(Icons.Filled.Replay10, contentDescription = "-10s", tint = IceWhite)
+                                }
+                                IconButton(onClick = { if (isPlaying) exoPlayer.pause() else exoPlayer.play() }) {
+                                    Icon(if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = "Play/Pause", tint = ambientColor)
+                                }
+                                IconButton(onClick = { exoPlayer.seekTo((positionMs + 10_000L).coerceAtMost(dur)) }) {
+                                    Icon(Icons.Filled.Forward10, contentDescription = "+10s", tint = IceWhite)
+                                }
+                                Text(formatTime(positionMs), fontFamily = SpatialMonoFamily, style = MaterialTheme.typography.labelSmall, color = MistGrey)
+                                Slider(
+                                    value = positionMs.toFloat().coerceIn(0f, dur.toFloat()),
+                                    onValueChange = { exoPlayer.seekTo(it.toLong()) },
+                                    valueRange = 0f..dur.toFloat(),
+                                    modifier = Modifier.weight(1f),
+                                    colors = SliderDefaults.colors(thumbColor = ambientColor, activeTrackColor = ambientColor),
+                                )
+                                Text(formatTime(durationMs), fontFamily = SpatialMonoFamily, style = MaterialTheme.typography.labelSmall, color = MistGrey)
+                            }
+                            // Playback Speed + Volume
+                            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { spd ->
+                                    CinemaPill("${spd}x", playbackSpeed == spd, SunriseGold, Modifier) { playbackSpeed = spd }
+                                }
+                            }
+                            CinemaSliderRow(UiCopy.t(lang, "Volume", "ভলিউম"), "${(cinemaVolume * 100).toInt()}%", cinemaVolume, 0f..1f, EmeraldLive) { cinemaVolume = it }
+                            // Track Selectors
+                            if (audioTracks.size > 1) {
+                                Text(UiCopy.t(lang, "Audio Track", "অডিও ট্র্যাক"), style = MaterialTheme.typography.labelSmall, color = MistGrey)
+                                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    audioTracks.forEach { (label, group) ->
+                                        CinemaPill(label, group.isSelected, EmeraldLive, Modifier) {
+                                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                                                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
+                                                .build()
                                         }
                                     }
                                 }
                             }
-                        } else {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Button(
-                                    onClick = {
-                                        videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = ambientColor, contentColor = VoidBlack),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.weight(1f).height(48.dp).testTag("cinema_pick_video_btn"),
-                                ) {
-                                    Icon(Icons.Filled.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(s.cinemaPickVideo, maxLines = 1, fontWeight = FontWeight.Bold)
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                    },
-                                    border = BorderStroke(1.dp, IceWhite.copy(alpha = 0.4f)),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = IceWhite),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.weight(1f).height(48.dp).testTag("cinema_pick_image_btn"),
-                                ) {
-                                    Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(s.cinemaPickMedia, maxLines = 1)
-                                }
-                                if (isVideo && mediaUri != null) {
-                                    Button(
-                                        onClick = { playing = !playing },
-                                        colors = ButtonDefaults.buttonColors(containerColor = SunriseGold, contentColor = VoidBlack),
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier.height(48.dp),
-                                    ) {
-                                        Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = if (playing) s.pause else s.play)
+                            if (subtitleTracks.isNotEmpty()) {
+                                Text(UiCopy.t(lang, "Subtitles", "সাবটাইটেল"), style = MaterialTheme.typography.labelSmall, color = MistGrey)
+                                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    subtitleTracks.forEach { (label, group) ->
+                                        CinemaPill(label, group.isSelected, SunriseGold, Modifier) {
+                                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                                                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
+                                                .build()
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        // Theater Environment Selector
+                        // Projection Mode (2D / Curved / 3D SBS / 3D OU / 180° / 360°)
+                        Text(UiCopy.t(lang, "Projection Format", "প্রজেকশন ফরম্যাট"), style = MaterialTheme.typography.labelSmall, color = MistGrey)
+                        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CinemaProjectionMode.entries.forEach { mode ->
+                                CinemaPill(UiCopy.t(lang, mode.labelEn, mode.labelBn), projectionMode == mode, ambientColor, Modifier) { projectionMode = mode }
+                            }
+                        }
+
+                        // 5 Theater Environments
                         Text(s.cinemaEnvLabel, style = MaterialTheme.typography.labelSmall, color = MistGrey)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            listOf(
-                                CinemaEnvPreset.IMAX_THEATER to s.cinemaEnvImax,
-                                CinemaEnvPreset.AURORA_LAKE to s.cinemaEnvAurora,
-                                CinemaEnvPreset.VOID_OLED to s.cinemaEnvVoid,
-                            ).forEach { (preset, label) ->
-                                val selected = settings.cinemaEnvPreset == preset
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (selected) ambientColor.copy(alpha = 0.22f) else GlassSurfaceHigh,
-                                    border = BorderStroke(1.dp, if (selected) ambientColor else GlassBorder),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable { onSetCinemaEnv(preset) },
-                                ) {
-                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
-                                        Text(label, style = MaterialTheme.typography.labelLarge, color = if (selected) ambientColor else IceWhite, maxLines = 1)
+                        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CinemaTheaterPreset.entries.forEach { tp ->
+                                CinemaPill(UiCopy.t(lang, tp.labelEn, tp.labelBn), settings.cinemaTheaterPreset == tp, ambientColor, Modifier) {
+                                    onSetTheaterPreset(tp)
+                                    val legacy = when (tp) {
+                                        CinemaTheaterPreset.AURORA_LAKE -> CinemaEnvPreset.AURORA_LAKE
+                                        CinemaTheaterPreset.VOID_OLED -> CinemaEnvPreset.VOID_OLED
+                                        else -> CinemaEnvPreset.IMAX_THEATER
                                     }
+                                    onSetCinemaEnv(legacy)
                                 }
                             }
                         }
 
-                        // Spatial Ambient Light Tone Swatches
-                        Text(s.cinemaAmbientToneLabel, style = MaterialTheme.typography.labelSmall, color = MistGrey)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
+                        // Screen Geometry Sliders
+                        CinemaSliderRow(s.cinemaScreenSize, "${(screenSize * 240).toInt()}\"", screenSize, 0.5f..1.8f, ambientColor) { screenSize = it }
+                        CinemaSliderRow(UiCopy.t(lang, "Viewing Distance", "দূরত্ব"), "${"%.1f".format(screenDistance)} m", screenDistance, 1.8f..5.5f, ambientColor) { screenDistance = it }
+                        CinemaSliderRow(UiCopy.t(lang, "Screen Curvature", "কার্ভেচার"), "${(screenCurvature * 100).toInt()}%", screenCurvature, 0f..1f, AuroraViolet) { screenCurvature = it }
+                        CinemaSliderRow(UiCopy.t(lang, "Vertical Position", "উপরে-নিচে"), "${"%.2f".format(offsetY)}", offsetY, -0.8f..0.8f, AirCyan) { offsetY = it }
+                        CinemaSliderRow(UiCopy.t(lang, "Horizontal Position", "ডানে-বামে"), "${"%.2f".format(offsetX)}", offsetX, -1.0f..1.0f, AirCyan) { offsetX = it }
+                        CinemaSliderRow(s.cinemaAmbientGlowLabel, "${(settings.cinemaAmbientIntensity * 100).toInt()}%", settings.cinemaAmbientIntensity, 0f..1f, ambientColor, onSetAmbientIntensity)
+                        CinemaSliderRow(s.cinemaAmbientLight, "${((1f - dimmer) * 100).toInt()}%", dimmer, 0.0f..0.85f, AuroraViolet) { dimmer = it }
+
+                        // Ambient Light Color Swatches
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             AmbientLightTone.entries.forEach { tone ->
-                                val swatch = Color(tone.colorHex)
-                                val selected = settings.cinemaAmbientTone == tone
+                                val sw = Color(tone.colorHex)
+                                val sel = settings.cinemaAmbientTone == tone
                                 Surface(
                                     shape = CircleShape,
-                                    color = swatch.copy(alpha = if (selected) 0.95f else 0.45f),
-                                    border = BorderStroke(if (selected) 2.5.dp else 1.dp, if (selected) IceWhite else swatch),
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .clickable { onSetAmbientTone(tone) },
+                                    color = sw.copy(alpha = if (sel) 0.95f else 0.45f),
+                                    border = BorderStroke(if (sel) 2.5.dp else 1.dp, if (sel) IceWhite else sw),
+                                    modifier = Modifier.size(40.dp).clip(CircleShape).clickable { onSetAmbientTone(tone) },
                                 ) {}
                             }
                         }
 
-                        // Screen Size, Ambient Glow, Dimmer Sliders
-                        CinemaSliderRow(s.cinemaScreenSize, "${(screenScale * 260).toInt()}\"", screenScale, 0.55f..1.18f, ambientColor) { screenScale = it }
-                        CinemaSliderRow(s.cinemaAmbientGlowLabel, "${(settings.cinemaAmbientIntensity * 100).toInt()}%", settings.cinemaAmbientIntensity, 0f..1f, ambientColor, onSetAmbientIntensity)
-                        CinemaSliderRow(s.cinemaAmbientLight, "${((1f - dimmer) * 100).toInt()}%", dimmer, 0.05f..0.88f, AuroraViolet) { dimmer = it }
-
-                        // Spatial 3D Reverb Audio Toggle + Curved Toggle
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f),
-                            ) {
+                        // Spatial Audio
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Icon(Icons.Filled.SurroundSound, contentDescription = null, tint = EmeraldLive, modifier = Modifier.size(20.dp))
                                 Text(s.cinemaSpatialAudioLabel, style = MaterialTheme.typography.bodyLarge, color = IceWhite)
                             }
-                            Switch(
-                                checked = settings.spatialAudioEnabled,
-                                onCheckedChange = { onToggleSpatialAudio() },
-                                colors = SwitchDefaults.colors(checkedThumbColor = VoidBlack, checkedTrackColor = EmeraldLive),
-                            )
+                            Switch(checked = settings.spatialAudioEnabled, onCheckedChange = { onToggleSpatialAudio() }, colors = SwitchDefaults.colors(checkedThumbColor = VoidBlack, checkedTrackColor = EmeraldLive))
                         }
                         OutlinedButton(
                             onClick = onTestSpatialAudio,
                             border = BorderStroke(1.dp, EmeraldLive.copy(alpha = 0.55f)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = EmeraldLive),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("cinema_test_3d_audio"),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().height(44.dp),
                         ) {
-                            Icon(Icons.Filled.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Filled.GraphicEq, contentDescription = null, tint = EmeraldLive, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(s.spatialTestPing)
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(s.cinemaCurvedScreen, style = MaterialTheme.typography.bodyLarge, color = IceWhite)
-                            Switch(
-                                checked = curved,
-                                onCheckedChange = { curved = it },
-                                colors = SwitchDefaults.colors(checkedThumbColor = VoidBlack, checkedTrackColor = ambientColor),
-                            )
+                            Text(s.spatialTestPing, color = EmeraldLive)
                         }
                     }
                 }
@@ -667,7 +720,70 @@ fun CinemaModeScreen(
 }
 
 @Composable
-private fun SourceModePill(
+private fun CinemaTheaterBackdrop(
+    preset: CinemaTheaterPreset,
+    ambientColor: Color,
+    glowStrength: Float,
+    headPose: HeadPose,
+) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        val sx = (-headPose.yawDeg * 1.4f).coerceIn(-60f, 60f)
+
+        when (preset) {
+            CinemaTheaterPreset.VOID_OLED -> drawRect(Color.Black)
+            CinemaTheaterPreset.AURORA_LAKE -> {
+                drawRect(Brush.verticalGradient(listOf(Color(0xFF040D1F), Color(0xFF0B243A), Color(0xFF040914))))
+                drawCircle(Brush.radialGradient(listOf(EmeraldLive.copy(alpha = 0.30f), Color.Transparent), Offset(w * 0.5f + sx, h * 0.25f), w * 0.55f), radius = w * 0.55f, center = Offset(w * 0.5f + sx, h * 0.25f))
+            }
+            CinemaTheaterPreset.CLASSIC_RED_HALL -> {
+                drawRect(Brush.verticalGradient(listOf(Color(0xFF14070B), Color(0xFF280B12), Color(0xFF0D0406))))
+                // Luxury curved red seat rows
+                for (row in 0..3) {
+                    val ry = h * (0.70f + row * 0.08f)
+                    for (seat in 0..9) {
+                        val rx = w * (0.04f + seat * 0.095f) + sx * (0.2f + row * 0.1f)
+                        drawRoundRect(Color(0xFF8C1929).copy(alpha = 0.72f), Offset(rx, ry), Size(w * 0.075f, h * 0.055f), CornerRadius(10f, 10f))
+                    }
+                }
+            }
+            CinemaTheaterPreset.LUXURY_PRIVATE -> {
+                drawRect(Brush.verticalGradient(listOf(Color(0xFF0A0D18), Color(0xFF14182B), Color(0xFF090B14))))
+                // Warm curtain side drapes & star ceiling
+                val drapeL = Path().apply { moveTo(0f, 0f); lineTo(w * 0.12f, 0f); lineTo(w * 0.06f, h); lineTo(0f, h); close() }
+                val drapeR = Path().apply { moveTo(w, 0f); lineTo(w * 0.88f, 0f); lineTo(w * 0.94f, h); lineTo(w, h); close() }
+                drawPath(drapeL, Color(0xFF3E2D1D).copy(alpha = 0.8f))
+                drawPath(drapeR, Color(0xFF3E2D1D).copy(alpha = 0.8f))
+                drawLine(Color(0xFFFFCA6C).copy(alpha = 0.35f), Offset(w * 0.12f, h * 0.14f), Offset(w * 0.88f, h * 0.14f), strokeWidth = 4f)
+            }
+            CinemaTheaterPreset.FUTURISTIC_CURVED -> {
+                drawRect(Brush.verticalGradient(listOf(Color(0xFF030714), Color(0xFF09142B), Color(0xFF03060E))))
+                // Futuristic neon aisle ribs & floor glow
+                for (i in 0..7) {
+                    val f = i / 7f
+                    val y = h * (0.58f + f * 0.40f)
+                    drawLine(ambientColor.copy(alpha = 0.25f * f), Offset(w * 0.5f - f * w * 0.48f, y), Offset(w * 0.5f + f * w * 0.48f, y), strokeWidth = 2.5f)
+                }
+            }
+        }
+        // Dynamic screen glow halo
+        if (glowStrength > 0.02f) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(ambientColor.copy(alpha = 0.34f * glowStrength), Color.Transparent),
+                    center = Offset(w * 0.5f, h * 0.38f),
+                    radius = w * 0.58f,
+                ),
+                radius = w * 0.58f,
+                center = Offset(w * 0.5f, h * 0.38f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CinemaPill(
     label: String,
     active: Boolean,
     accent: Color,
@@ -676,15 +792,15 @@ private fun SourceModePill(
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = if (active) accent.copy(alpha = 0.22f) else GlassSurfaceHigh,
+        color = if (active) accent.copy(alpha = 0.24f) else GlassSurfaceHigh,
         border = BorderStroke(1.dp, if (active) accent else GlassBorder),
         modifier = modifier
-            .height(48.dp)
+            .height(42.dp)
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick),
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = if (active) accent else IceWhite)
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, color = if (active) accent else IceWhite, maxLines = 1)
         }
     }
 }
@@ -699,18 +815,17 @@ private fun CinemaSliderRow(
     onChange: (Float) -> Unit,
 ) {
     Column {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, style = MaterialTheme.typography.bodyMedium, color = MistGrey)
             Text(valueText, fontFamily = SpatialMonoFamily, style = MaterialTheme.typography.labelMedium, color = accent)
         }
-        Slider(
-            value = value,
-            onValueChange = onChange,
-            valueRange = range,
-            colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent),
-        )
+        Slider(value = value, onValueChange = onChange, valueRange = range, colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent))
     }
+}
+
+private fun formatTime(ms: Long): String {
+    val sec = (ms / 1000L).coerceAtLeast(0L)
+    val m = sec / 60L
+    val s = sec % 60L
+    return "%02d:%02d".format(m, s)
 }

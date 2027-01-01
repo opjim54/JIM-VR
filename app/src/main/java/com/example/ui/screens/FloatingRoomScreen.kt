@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -25,14 +26,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.Minimize
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.filled.Translate
@@ -46,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -54,9 +63,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.example.core.HeadPose
+import com.example.core.LocalLanguage
 import com.example.core.LocalStrings
+import com.example.core.RecordingItem
 import com.example.core.SpatialWindowState
 import com.example.core.TranslationHistoryEntity
+import com.example.core.UiCopy
 import com.example.core.VrAppId
 import com.example.core.VrNoteEntity
 import com.example.core.VrSettings
@@ -73,16 +86,22 @@ import com.example.ui.theme.MistGrey
 import com.example.ui.theme.SkyGlow
 import com.example.ui.theme.SunriseGold
 import com.example.ui.theme.VoidBlack
-import android.net.Uri
 import kotlin.math.roundToInt
 
+/**
+ * Upgraded Multi-Window Spatial Workspace inspired by Meta Quest Horizon OS.
+ * Supports move, resize, minimize (to pill strip), maximize, world-pinned vs head-following
+ * modes, all 12 built-in apps, and 1-tap reset layout.
+ */
 @Composable
 fun FloatingRoomScreen(
     settings: VrSettings,
+    headPose: HeadPose,
     windows: List<SpatialWindowState>,
     notes: List<VrNoteEntity>,
     translationHistory: List<TranslationHistoryEntity>,
     selectedPhotoUris: List<Uri>,
+    recordings: List<RecordingItem>,
     hasCameraPermission: Boolean,
     measuredFps: Int,
     onBack: () -> Unit,
@@ -93,22 +112,56 @@ fun FloatingRoomScreen(
     onBringToFront: (String) -> Unit,
     onMoveWindow: (String, Float, Float) -> Unit,
     onResizeWindow: (String, Float, Float) -> Unit,
+    onToggleMinimize: (String) -> Unit,
+    onToggleMaximize: (String) -> Unit,
+    onTogglePinWorld: (String) -> Unit,
     onResetWindows: () -> Unit,
     onAddNote: (String, String) -> Unit,
     onDeleteNote: (Long) -> Unit,
     onTranslate: (String, Boolean) -> String,
     onClearTranslations: () -> Unit,
     onAddPhotos: (List<Uri>) -> Unit,
+    onOpenInCinema: (Uri) -> Unit = {},
+    onRefreshRecordings: () -> Unit = {},
+    onDeleteRecording: (String) -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
     val s = LocalStrings.current
+    val lang = LocalLanguage.current
     val density = LocalDensity.current
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing),
-    ) {
+    fun appTitle(id: VrAppId): String = when (id) {
+        VrAppId.NOTES -> s.appNotes
+        VrAppId.CALCULATOR -> s.appCalculator
+        VrAppId.ONUBAD -> s.appOnubad
+        VrAppId.BROWSER -> s.appBrowser
+        VrAppId.YOUTUBE -> s.appYoutube
+        VrAppId.PHOTOS, VrAppId.GALLERY -> s.appPhotos
+        VrAppId.TELEPROMPTER -> s.appTeleprompter
+        VrAppId.MEDIA_PLAYER -> UiCopy.t(lang, "Media Player", "মিডিয়া")
+        VrAppId.FILE_MANAGER -> UiCopy.t(lang, "Files", "ফাইলস")
+        VrAppId.CLOCK -> UiCopy.t(lang, "Clock", "ঘড়ি")
+        VrAppId.CAMERA -> UiCopy.t(lang, "Camera", "ক্যামেরা")
+    }
+
+    fun appAccent(id: VrAppId): Color = when (id) {
+        VrAppId.NOTES -> AirCyan
+        VrAppId.CALCULATOR -> AuroraViolet
+        VrAppId.ONUBAD -> EmeraldLive
+        VrAppId.BROWSER -> SkyGlow
+        VrAppId.YOUTUBE -> CoralAlert
+        VrAppId.PHOTOS, VrAppId.GALLERY -> SunriseGold
+        VrAppId.TELEPROMPTER -> EmeraldLive
+        VrAppId.MEDIA_PLAYER -> EmeraldLive
+        VrAppId.FILE_MANAGER -> SunriseGold
+        VrAppId.CLOCK -> AirCyan
+        VrAppId.CAMERA -> AuroraViolet
+    }
+
+    val visibleWindows = windows.filterNot { it.isMinimized }.sortedBy { it.zIndex }
+    val minimizedWindows = windows.filter { it.isMinimized }
+
+    Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         VrTopBar(
             title = s.roomTitle,
             measuredFps = measuredFps,
@@ -120,204 +173,128 @@ fun FloatingRoomScreen(
                     color = GlassSurfaceHigh.copy(alpha = 0.85f),
                     border = BorderStroke(1.dp, GlassBorder),
                 ) {
-                    IconButton(
-                        onClick = onResetWindows,
-                        modifier = Modifier.testTag("room_reset_layout_btn"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = s.roomResetLayout,
-                            tint = AirCyan,
-                            modifier = Modifier.size(20.dp),
-                        )
+                    IconButton(onClick = onResetWindows, modifier = Modifier.testTag("room_reset_layout_btn")) {
+                        Icon(Icons.Filled.Refresh, contentDescription = s.roomResetLayout, tint = AirCyan, modifier = Modifier.size(20.dp))
                     }
                 }
             },
         )
 
-        // Spatial Workspace Canvas
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-        ) {
-            if (windows.isEmpty()) {
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (visibleWindows.isEmpty()) {
                 Column(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(32.dp),
+                    modifier = Modifier.align(Alignment.Center).padding(32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.DragHandle,
-                        contentDescription = null,
-                        tint = AirCyan,
-                        modifier = Modifier.size(40.dp),
-                    )
-                    Text(
-                        text = s.roomEmpty,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MistGrey,
-                    )
+                    Icon(Icons.Filled.DragHandle, contentDescription = null, tint = AirCyan, modifier = Modifier.size(40.dp))
+                    Text(s.roomEmpty, style = MaterialTheme.typography.bodyLarge, color = MistGrey)
                 }
             } else {
-                windows.sortedBy { it.zIndex }.forEach { win ->
-                    val title = when (win.appId) {
-                        VrAppId.NOTES -> s.appNotes
-                        VrAppId.CALCULATOR -> s.appCalculator
-                        VrAppId.ONUBAD -> s.appOnubad
-                        VrAppId.BROWSER -> s.appBrowser
-                        VrAppId.YOUTUBE -> s.appYoutube
-                        VrAppId.PHOTOS -> s.appPhotos
-                        VrAppId.TELEPROMPTER -> s.appTeleprompter
-                    }
-                    val accent = when (win.appId) {
-                        VrAppId.NOTES -> AirCyan
-                        VrAppId.CALCULATOR -> AuroraViolet
-                        VrAppId.ONUBAD -> EmeraldLive
-                        VrAppId.BROWSER -> SkyGlow
-                        VrAppId.YOUTUBE -> CoralAlert
-                        VrAppId.PHOTOS -> SunriseGold
-                        VrAppId.TELEPROMPTER -> EmeraldLive
-                    }
+                visibleWindows.forEach { win ->
+                    val title = appTitle(win.appId)
+                    val accent = appAccent(win.appId)
+                    val worldShiftX = if (win.isPinnedWorld) (win.anchorYaw - headPose.yawDeg) * 5.5f else 0f
+                    val worldShiftY = if (win.isPinnedWorld) (headPose.pitchDeg - win.anchorPitch) * 3.8f else 0f
 
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = VoidBlack.copy(alpha = 0.84f),
-                        border = BorderStroke(1.2.dp, accent.copy(alpha = 0.58f)),
-                        shadowElevation = 12.dp,
-                        modifier = Modifier
+                    val winModifier = if (win.isMaximized) {
+                        Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 10.dp, vertical = 10.dp)
+                            .zIndex(win.zIndex.toFloat() + 100f)
+                    } else {
+                        Modifier
                             .zIndex(win.zIndex.toFloat())
                             .offset {
                                 IntOffset(
-                                    x = (win.offsetX * density.density).roundToInt(),
-                                    y = (win.offsetY * density.density).roundToInt(),
+                                    x = ((win.offsetX + worldShiftX) * density.density).roundToInt(),
+                                    y = ((win.offsetY + worldShiftY) * density.density).roundToInt(),
                                 )
                             }
                             .width(win.widthDp.dp)
                             .height(win.heightDp.dp)
-                            .clickable(
-                                interactionSource = null,
-                                indication = null,
-                                onClick = { onBringToFront(win.id) },
-                            ),
+                            .graphicsLayer {
+                                scaleX = win.depthScale
+                                scaleY = win.depthScale
+                            }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = VoidBlack.copy(alpha = 0.86f),
+                        border = BorderStroke(1.2.dp, accent.copy(alpha = if (win.isPinnedWorld) 0.9f else 0.55f)),
+                        shadowElevation = 16.dp,
+                        modifier = winModifier.clickable(interactionSource = null, indication = null) { onBringToFront(win.id) },
                     ) {
                         Column(modifier = Modifier.fillMaxSize()) {
-                            // Draggable Window Title Bar
+                            // Title bar with Drag + Pin World + Minimize + Maximize + Close
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .background(GlassSurface.copy(alpha = 0.94f))
-                                    .pointerInput(win.id) {
+                                    .pointerInput(win.id, win.isMaximized) {
+                                        if (win.isMaximized) return@pointerInput
                                         detectDragGestures(
                                             onDragStart = { onBringToFront(win.id) },
                                             onDrag = { change, dragAmount ->
                                                 change.consume()
-                                                onMoveWindow(
-                                                    win.id,
-                                                    dragAmount.x / density.density,
-                                                    dragAmount.y / density.density,
-                                                )
+                                                onMoveWindow(win.id, dragAmount.x / density.density, dragAmount.y / density.density)
                                             },
                                         )
                                     }
-                                    .padding(start = 14.dp, end = 4.dp),
+                                    .padding(start = 12.dp, end = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .background(accent, CircleShape),
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = IceWhite,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                IconButton(
-                                    onClick = { onCloseWindow(win.id) },
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = s.close,
-                                        tint = MistGrey,
-                                        modifier = Modifier.size(18.dp),
-                                    )
+                                Box(Modifier.size(8.dp).background(accent, CircleShape))
+                                Spacer(Modifier.width(7.dp))
+                                Text(title, style = MaterialTheme.typography.labelLarge, color = IceWhite, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                IconButton(onClick = { onTogglePinWorld(win.id) }, modifier = Modifier.size(34.dp)) {
+                                    Icon(Icons.Filled.PushPin, contentDescription = "Pin", tint = if (win.isPinnedWorld) EmeraldLive else MistGrey, modifier = Modifier.size(16.dp))
+                                }
+                                IconButton(onClick = { onToggleMinimize(win.id) }, modifier = Modifier.size(34.dp)) {
+                                    Icon(Icons.Filled.Minimize, contentDescription = "Minimize", tint = MistGrey, modifier = Modifier.size(16.dp))
+                                }
+                                IconButton(onClick = { onToggleMaximize(win.id) }, modifier = Modifier.size(34.dp)) {
+                                    Icon(Icons.Filled.Fullscreen, contentDescription = "Maximize", tint = if (win.isMaximized) AirCyan else MistGrey, modifier = Modifier.size(16.dp))
+                                }
+                                IconButton(onClick = { onCloseWindow(win.id) }, modifier = Modifier.size(34.dp)) {
+                                    Icon(Icons.Filled.Close, contentDescription = s.close, tint = CoralAlert, modifier = Modifier.size(16.dp))
                                 }
                             }
 
-                            // Window Content
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth(),
-                            ) {
+                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                                 when (win.appId) {
-                                    VrAppId.NOTES -> NotesPane(
-                                        notes = notes,
-                                        defaultBanglaKb = settings.defaultKeyboardBangla,
-                                        onAddNote = onAddNote,
-                                        onDeleteNote = onDeleteNote,
-                                        compact = true,
-                                    )
+                                    VrAppId.NOTES -> NotesPane(notes, settings.defaultKeyboardBangla, onAddNote, onDeleteNote, compact = true)
                                     VrAppId.CALCULATOR -> CalculatorPane(compact = true)
-                                    VrAppId.ONUBAD -> OnubadPane(
-                                        history = translationHistory,
-                                        defaultBanglaKb = settings.defaultKeyboardBangla,
-                                        hasCameraPermission = hasCameraPermission,
-                                        onCameraGranted = onCameraGranted,
-                                        onTranslate = onTranslate,
-                                        onClearHistory = onClearTranslations,
-                                        compact = true,
-                                    )
-                                    VrAppId.BROWSER -> BrowserPane(
-                                        initialUrl = "https://www.wikipedia.org",
-                                        compact = true,
-                                    )
-                                    VrAppId.YOUTUBE -> BrowserPane(
-                                        initialUrl = "https://m.youtube.com",
-                                        isYoutubeHub = true,
-                                        compact = true,
-                                    )
-                                    VrAppId.PHOTOS -> PhotosPane(
-                                        photoUris = selectedPhotoUris,
-                                        onAddPhotos = onAddPhotos,
-                                        compact = true,
-                                    )
+                                    VrAppId.ONUBAD -> OnubadPane(translationHistory, settings.defaultKeyboardBangla, hasCameraPermission, onCameraGranted, onTranslate, onClearTranslations, compact = true)
+                                    VrAppId.BROWSER -> BrowserPane("https://www.wikipedia.org", compact = true)
+                                    VrAppId.YOUTUBE -> BrowserPane("https://m.youtube.com", isYoutubeHub = true, compact = true)
+                                    VrAppId.PHOTOS, VrAppId.GALLERY -> PhotosPane(selectedPhotoUris, onAddPhotos, compact = true)
                                     VrAppId.TELEPROMPTER -> TeleprompterPane(compact = true)
+                                    VrAppId.MEDIA_PLAYER -> MediaPlayerPane(onOpenInCinema = onOpenInCinema, compact = true)
+                                    VrAppId.FILE_MANAGER -> FileManagerPane(recordings, onRefreshRecordings, onOpenInCinema, onDeleteRecording, compact = true)
+                                    VrAppId.CLOCK -> ClockPane(compact = true)
+                                    VrAppId.CAMERA -> CameraPane(hasCameraPermission, onCameraGranted, compact = true)
                                 }
 
-                                // Resize Corner Handle
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .size(48.dp)
-                                        .pointerInput(win.id) {
-                                            detectDragGestures(
-                                                onDragStart = { onBringToFront(win.id) },
-                                                onDrag = { change, dragAmount ->
-                                                    change.consume()
-                                                    onResizeWindow(
-                                                        win.id,
-                                                        dragAmount.x / density.density,
-                                                        dragAmount.y / density.density,
-                                                    )
-                                                },
-                                            )
-                                        },
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.OpenInFull,
-                                        contentDescription = "Resize",
-                                        tint = accent.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(16.dp),
-                                    )
+                                if (!win.isMaximized) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .size(44.dp)
+                                            .pointerInput(win.id) {
+                                                detectDragGestures(
+                                                    onDragStart = { onBringToFront(win.id) },
+                                                    onDrag = { change, drag ->
+                                                        change.consume()
+                                                        onResizeWindow(win.id, drag.x / density.density, drag.y / density.density)
+                                                    },
+                                                )
+                                            },
+                                    ) {
+                                        Icon(Icons.Filled.OpenInFull, contentDescription = "Resize", tint = accent.copy(alpha = 0.85f), modifier = Modifier.size(16.dp))
+                                    }
                                 }
                             }
                         }
@@ -325,74 +302,67 @@ fun FloatingRoomScreen(
                 }
             }
 
-            // Helpful subtle hint at top
-            Surface(
-                shape = CircleShape,
-                color = VoidBlack.copy(alpha = 0.65f),
-                border = BorderStroke(1.dp, GlassBorder.copy(alpha = 0.6f)),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 4.dp),
-            ) {
-                Text(
-                    text = s.roomDragHint,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MistGrey,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                )
+            // Minimized Windows Pill Strip
+            if (minimizedWindows.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.align(Alignment.BottomCenter).horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    minimizedWindows.forEach { mw ->
+                        Surface(
+                            shape = CircleShape,
+                            color = GlassSurfaceHigh,
+                            border = BorderStroke(1.dp, appAccent(mw.appId)),
+                            modifier = Modifier.height(36.dp).clip(CircleShape).clickable { onToggleMinimize(mw.id) },
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                                Text("▢ ${appTitle(mw.appId)}", style = MaterialTheme.typography.labelSmall, color = IceWhite)
+                            }
+                        }
+                    }
+                }
             }
         }
 
-        // Bottom Floating Spatial Dock
+        // Bottom Workspace App Dock (all built-in window apps!)
         Surface(
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
             color = VoidBlack.copy(alpha = 0.88f),
             border = BorderStroke(1.dp, GlassBorder.copy(alpha = 0.7f)),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 66.dp),
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                DockButton(s.appNotes, Icons.Filled.Description, AirCyan) { onOpenWindow(VrAppId.NOTES) }
-                DockButton(s.appCalculator, Icons.Filled.Calculate, AuroraViolet) { onOpenWindow(VrAppId.CALCULATOR) }
-                DockButton(s.appOnubad, Icons.Filled.Translate, EmeraldLive) { onOpenWindow(VrAppId.ONUBAD) }
-                DockButton(s.appBrowser, Icons.Filled.Public, SkyGlow) { onOpenWindow(VrAppId.BROWSER) }
-                DockButton(s.appYoutube, Icons.Filled.SmartDisplay, CoralAlert) { onOpenWindow(VrAppId.YOUTUBE) }
-                DockButton(s.appPhotos, Icons.Filled.PhotoLibrary, SunriseGold) { onOpenWindow(VrAppId.PHOTOS) }
-                DockButton(s.appTeleprompter, Icons.Filled.PlayArrow, EmeraldLive) { onOpenWindow(VrAppId.TELEPROMPTER) }
+                RoomDockChip(s.appNotes, Icons.Filled.Description, AirCyan) { onOpenWindow(VrAppId.NOTES) }
+                RoomDockChip(s.appCalculator, Icons.Filled.Calculate, AuroraViolet) { onOpenWindow(VrAppId.CALCULATOR) }
+                RoomDockChip(UiCopy.t(lang, "Media", "মিডিয়া"), Icons.Filled.MusicNote, EmeraldLive) { onOpenWindow(VrAppId.MEDIA_PLAYER) }
+                RoomDockChip(s.appBrowser, Icons.Filled.Public, SkyGlow) { onOpenWindow(VrAppId.BROWSER) }
+                RoomDockChip(s.appYoutube, Icons.Filled.SmartDisplay, CoralAlert) { onOpenWindow(VrAppId.YOUTUBE) }
+                RoomDockChip(s.appOnubad, Icons.Filled.Translate, EmeraldLive) { onOpenWindow(VrAppId.ONUBAD) }
+                RoomDockChip(s.appPhotos, Icons.Filled.PhotoLibrary, SunriseGold) { onOpenWindow(VrAppId.PHOTOS) }
+                RoomDockChip(UiCopy.t(lang, "Files", "ফাইলস"), Icons.Filled.Folder, SunriseGold) { onOpenWindow(VrAppId.FILE_MANAGER) }
+                RoomDockChip(UiCopy.t(lang, "Clock", "ঘড়ি"), Icons.Filled.AccessTime, AirCyan) { onOpenWindow(VrAppId.CLOCK) }
+                RoomDockChip(UiCopy.t(lang, "Camera", "ক্যামেরা"), Icons.Filled.CameraAlt, AuroraViolet) { onOpenWindow(VrAppId.CAMERA) }
+                RoomDockChip(s.appTeleprompter, Icons.Filled.PlayArrow, EmeraldLive) { onOpenWindow(VrAppId.TELEPROMPTER) }
             }
         }
     }
 }
 
 @Composable
-private fun DockButton(
-    label: String,
-    icon: ImageVector,
-    accent: Color,
-    onClick: () -> Unit,
-) {
+private fun RoomDockChip(label: String, icon: ImageVector, accent: Color, onClick: () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         color = GlassSurfaceHigh.copy(alpha = 0.9f),
         border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
-        modifier = Modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick),
+        modifier = Modifier.height(44.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(18.dp))
-            Text(label, style = MaterialTheme.typography.labelLarge, color = IceWhite, maxLines = 1)
+        Row(modifier = Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(16.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium, color = IceWhite, maxLines = 1)
         }
     }
 }
