@@ -1,0 +1,211 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">JIM-VR</string>
+    <string name="brand_tagline">নেক্সট-জেনারেশন অ্যান্ড্রয়েড স্প্যাশাল এক্সআর</string>
+
+    <!-- Navigation & Dock -->
+    <string name="nav_home">হোম</string>
+    <string name="nav_apps">অ্যাপস</string>
+    <string name="nav_places">প্লেস</string>
+    <string name="nav_cinema">সিনেমা</string>
+    <string name="nav_arcade">আর্কেড</string>
+    <string name="nav_windows">উইন্ডো</string>
+    <string name="nav_manual">USER MANUAL</string>
+    <string name="nav_settings">সেটিংস</string>
+    <string name="nav_recording">রেকর্ড</string>
+    <string name="nav_calibration">ক্যালিব্রেট</string>
+    <string name="nav_phone_link">ফোন লিংক</string>
+    <string name="nav_controllers">কন্ট্রোলার</string>
+    <string name="nav_device_info">ডিভাইস স্ক্যান</string>
+    <string name="nav_notifications">নোটিফিকেশন</string>
+
+    <!-- Core Actions -->
+    <string name="action_enter_vr">স্প্যাশাল ভিআর চালু করুন</string>
+    <string name="action_enter_mono">৩৬০° মোডে দেখুন (হেডসেট ছাড়া)</string>
+    <string name="action_recenter">ভিউ সেন্টার করুন</string>
+    <string name="action_quick_settings">কুইক সেটিংস</string>
+    <string name="action_search_hint">অ্যাপ, প্লেস, গেম বা ম্যানুয়াল খুঁজুন…</string>
+    <string name="action_how_to_use">ব্যবহারের নিয়ম</string>
+    <string name="action_back">পেছনে</string>
+    <string name="action_close">বন্ধ করুন</string>
+    <string name="action_save">সেভ করুন</string>
+    <string name="action_cancel">বাতিল</string>
+    <string name="action_confirm">নিশ্চিত করুন</string>
+    <string name="action_reset">রিসেট</string>
+    <string name="action_retry">আবার চেষ্টা করুন</string>
+    <string name="action_share">শেয়ার</string>
+    <string name="action_delete">মুছুন</string>
+    <string name="action_play">চালান</string>
+    <string name="action_pause">পজ</string>
+    <string name="action_resume">চালু করুন</string>
+    <string name="action_restart">পুনরায় শুরু</string>
+    <string name="action_stop">বন্ধ</string>
+    <string name="action_voice_command">ভয়েস কমান্ড</string>
+    <string name="action_language_toggle">English</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_welcome_title">JIM-VR-এ স্বাগতম</string>
+    <string name="onboarding_welcome_body">আপনার অ্যান্ড্রয়েড ফোনকে ২৬টি জীবন্ত ৩৬০° পরিবেশ, বিশাল সিনেমা হল, ১৬টি ভিআর গেম, ভাসমান ওয়ার্কস্পেস এবং হ্যান্ড কন্ট্রোলসহ আধুনিক স্প্যাশাল এক্সআর প্ল্যাটফর্মে রূপান্তর করুন।</string>
+    <string name="onboarding_pick_language">আপনার ভাষা নির্বাচন করুন</string>
+    <string name="onboarding_scan_title">স্বয়ংক্রিয় হার্ডওয়্যার কম্প্যাটিবিলিটি স্ক্যান</string>
+    <string name="onboarding_headset_title">আপনার ভিআর হেডসেট নির্বাচন করুন</string>
+    <string name="onboarding_headset_no_box">এখন ভিআর বক্স নেই? কোনো সমস্যা নেই — JIM-VR হাতে ধরে ৩৬০° মোডেও মসৃণভাবে চলে।</string>
+    <string name="onboarding_camera_tip">টিপস: হ্যান্ড ট্র্যাকিং ভালোভাবে কাজ করতে ভিআর বক্সের সামনের ক্যামেরা ঢাকনা খুলে রাখুন।</string>
+    <string name="onboarding_finish">JIM-VR ব্যবহার শুরু করুন</string>
+    <string name="onboarding_next">পরবর্তী</string>
+    <string name="onboarding_skip">এড়িয়ে যান</string>
+
+    <!-- Home & Navigator -->
+    <string name="home_hero_subtitle">ফটোরিয়ালিস্টিক ৩৬০° স্প্যাশাল ওয়ার্কস্পেস</string>
+    <string name="home_active_place">সক্রিয় পরিবেশ</string>
+    <string name="home_open_windows">খোলা স্প্যাশাল উইন্ডো</string>
+    <string name="home_quick_launch">দ্রুত চালু করুন</string>
+    <string name="home_recent_section">সাম্প্রতিক ব্যবহৃত</string>
+    <string name="home_favorites_section">পছন্দের তালিকা</string>
+    <string name="home_folders_section">অ্যাপ ফোল্ডার</string>
+    <string name="home_create_folder">নতুন ফোল্ডার</string>
+    <string name="home_level_xp">লেভেল %1$d · %2$d XP</string>
+
+    <!-- Quick Settings & Telemetry -->
+    <string name="qs_sbs_stereo">SBS স্টেরিও ভিআর</string>
+    <string name="qs_hand_tracking">হ্যান্ড ট্র্যাকিং</string>
+    <string name="qs_gaze_dwell">গেজ ডুয়েল ক্লিক</string>
+    <string name="qs_passthrough">ক্যামেরা পাসথ্রু</string>
+    <string name="qs_spatial_audio">স্প্যাশাল অডিও</string>
+    <string name="qs_reduced_motion">কম অ্যানিমেশন</string>
+    <string name="qs_immersion_level">পরিবেশের গভীরতা</string>
+    <string name="tracking_6dof">6DoF (ARCore)</string>
+    <string name="tracking_3dof">3DoF (জাইরো)</string>
+    <string name="tracking_no_gyro">নো-জাইরো ভিজ্যুয়াল</string>
+    <string name="tracking_touch">টাচ / ম্যানুয়াল</string>
+
+    <!-- Window Manager -->
+    <string name="wm_title">স্প্যাশাল উইন্ডো ম্যানেজার</string>
+    <string name="wm_subtitle">JIM-VR-এর ভেতরে ভাসমান জানালাগুলো সাজিয়ে নিন</string>
+    <string name="wm_layout_single">একটি</string>
+    <string name="wm_layout_dual">দুটি</string>
+    <string name="wm_layout_triple">তিনটি আর্ক</string>
+    <string name="wm_layout_stacked">স্ট্যাকড</string>
+    <string name="wm_layout_cinema">সিনেমা</string>
+    <string name="wm_layout_custom">কাস্টম</string>
+    <string name="wm_anchor_world">স্থির অবস্থান</string>
+    <string name="wm_anchor_wall">দেয়ালে যুক্ত</string>
+    <string name="wm_anchor_desk">টেবিলে যুক্ত</string>
+    <string name="wm_anchor_head">মাথার সাথে চলবে</string>
+    <string name="wm_hide_all">সব লুকান</string>
+    <string name="wm_show_all">সব ফিরিয়ে আনুন</string>
+    <string name="wm_empty">এখনো কোনো স্প্যাশাল উইন্ডো খোলা নেই। নিচ থেকে যেকোনো বিল্ট-ইন বা ওয়েব অ্যাপ খুলুন।</string>
+
+    <!-- Places -->
+    <string name="places_title">ফটোরিয়ালিস্টিক প্লেস</string>
+    <string name="places_subtitle">২৬টি জীবন্ত ৩৬০° প্রাকৃতিক, লাক্সারি ও অ্যাটমস্ফেরিক জগৎ</string>
+    <string name="places_cat_all">সবগুলো (২৬)</string>
+    <string name="places_cat_natural">প্রাকৃতিক (১০)</string>
+    <string name="places_cat_luxury">লাক্সারি (৭)</string>
+    <string name="places_cat_atmospheric">অ্যাটমস্ফেরিক (৯)</string>
+    <string name="places_enter">পরিবেশে প্রবেশ করুন</string>
+    <string name="places_set_home">হোম হিসেবে সেট করুন</string>
+    <string name="places_lighting_day">দিন</string>
+    <string name="places_lighting_sunset">সূর্যাস্ত</string>
+    <string name="places_lighting_night">রাত</string>
+    <string name="places_lighting_auto">অটো সময়</string>
+    <string name="places_ambience_volume">পরিবেশগত শব্দের মাত্রা</string>
+
+    <!-- Cinema -->
+    <string name="cinema_title">JIM-VR সিনেমা থিয়েটার</string>
+    <string name="cinema_subtitle">২ডি, SBS ৩ডি, OU ৩ডি, ১৮০° ও ৩৬০° বিশাল পর্দার থিয়েটার</string>
+    <string name="cinema_pick_local">লোকাল ভিডিও বাছুন</string>
+    <string name="cinema_pick_subtitle">সাবটাইটেল যোগ করুন (.srt/.vtt)</string>
+    <string name="cinema_web_url_hint">সরাসরি ভিডিও বা ইউটিউব লিংক দিন…</string>
+    <string name="cinema_launch_theater">সিনেমা থিয়েটারে প্রবেশ করুন</string>
+    <string name="cinema_style_luxury">লাক্সারি সিনেমা হল</string>
+    <string name="cinema_style_curved">বিশাল বাঁকানো পর্দা</string>
+    <string name="cinema_style_private">প্রাইভেট ডার্ক থিয়েটার</string>
+    <string name="cinema_screen_size">পর্দার আকার</string>
+    <string name="cinema_screen_distance">পর্দার দূরত্ব</string>
+    <string name="cinema_screen_curvature">বাঁকানো মাত্রা</string>
+    <string name="cinema_theater_lighting">হলের অন্ধকার</string>
+    <string name="cinema_playback_speed">প্লেব্যাক স্পিড</string>
+
+    <!-- Arcade -->
+    <string name="arcade_title">JIM-VR আর্কেড</string>
+    <string name="arcade_subtitle">৯টি বিভাগে ১৬টি সম্পূর্ণ খেলার উপযোগী আসল ভিআর গেম</string>
+    <string name="arcade_best_score">সেরা: %1$d</string>
+    <string name="arcade_achievements">অ্যাচিভমেন্ট</string>
+    <string name="arcade_history">খেলার ইতিহাস</string>
+    <string name="arcade_tutorial">খেলার নিয়ম</string>
+
+    <!-- Phone App Ecosystem & Phone Link -->
+    <string name="apps_title">স্প্যাশাল অ্যাপ ও ফোন ইকোসিস্টেম</string>
+    <string name="apps_subtitle">নিজস্ব স্প্যাশাল অ্যাপ, ওয়েব অ্যাপ, ঐচ্ছিক Shizuku ও ফোন লিংক</string>
+    <string name="apps_tab_native">নিজস্ব স্প্যাশাল</string>
+    <string name="apps_tab_installed">ফোনের অ্যাপ</string>
+    <string name="apps_tab_shizuku">অ্যাডভান্সড (Shizuku)</string>
+    <string name="apps_badge_native">নেটিভ স্প্যাশাল</string>
+    <string name="apps_badge_web">স্প্যাশাল ওয়েব রেডি</string>
+    <string name="apps_badge_shizuku">Shizuku এম্বেডেড</string>
+    <string name="apps_badge_drm">DRM সুরক্ষিত</string>
+    <string name="apps_badge_external">এক্সটার্নাল অ্যাপ</string>
+    <string name="apps_drm_notice">এই অ্যাপটি Android FLAG_SECURE / DRM সুরক্ষিত। অ্যান্ড্রয়েড এটিকে ভার্চুয়াল ডিসপ্লেতে ক্যাপচার করতে দেয় না; নিরাপদে দেখতে বাইরে খুলুন।</string>
+    <string name="shizuku_status_off">জিরো-Shizuku মোড সক্রিয় (ডিফল্ট)</string>
+    <string name="shizuku_status_ready">Shizuku অনুমোদিত ও প্রস্তুত</string>
+    <string name="shizuku_wizard_title">ঐচ্ছিক Shizuku সেটআপ উইজার্ড</string>
+    <string name="shizuku_wizard_desc">সাধারণ JIM-VR কোনো Shizuku ছাড়াই কাজ করে। কেবল অ্যান্ড্রয়েড ১১–১৬ ফোনে তৃতীয় পক্ষের অ্যাপ ভার্চুয়াল জানালায় পরীক্ষা করতে চাইলে এটি চালু করুন।</string>
+    <string name="phone_link_title">JIM-VR ফোন লিংক</string>
+    <string name="phone_link_subtitle">লোকাল ওয়াই-ফাই বা ইউএসবি দিয়ে দ্বিতীয় ফোনের স্ক্রিন ভিআর জানালায় দেখুন</string>
+    <string name="phone_link_receiver">ভিআর রিসিভার মোড (হেডসেটের ফোন)</string>
+    <string name="phone_link_sender">কম্প্যানিয়ন সেন্ডার মোড (দ্বিতীয় ফোন)</string>
+    <string name="phone_link_disclaimer">ফোন লিংক অনুমোদিত Android MediaProjection-এর মাধ্যমে লোকাল ওয়াই-ফাই/ইউএসবিতে স্ক্রিন মিরর করে (এটি লোকাল ভার্চুয়ালাইজেশন নয়; DRM অ্যাপ কালো দেখাবে)।</string>
+
+    <!-- Recording -->
+    <string name="rec_title">ভিআর রেকর্ডিং সেন্টার</string>
+    <string name="rec_subtitle">SBS, এক চোখ, ১৬:৯ ল্যান্ডস্কেপ এবং ৯:১৬ ভার্টিক্যাল রেকর্ডিং</string>
+    <string name="rec_start">রেকর্ডিং শুরু করুন</string>
+    <string name="rec_stop">বন্ধ ও সেভ করুন</string>
+    <string name="rec_mic_audio">মাইক্রোফোন অডিও যোগ করুন</string>
+    <string name="rec_consent_note">অ্যান্ড্রয়েড ১৪+ ভার্সনে প্রতিটি রেকর্ডিংয়ের জন্য নতুন অনুমতি লাগে। DRM সুরক্ষিত দৃশ্য কালো দেখাবে।</string>
+    <string name="rec_history_title">সংরক্ষিত রেকর্ডিং (Movies/JIM VR)</string>
+    <string name="rec_empty">এখনো কোনো রেকর্ডিং নেই। প্রথম ভিআর ভিডিও তুলতে ওপরে “রেকর্ডিং শুরু করুন” চাপুন।</string>
+    <string name="rec_delete_confirm">Movies/JIM VR থেকে এই রেকর্ডিংটি স্থায়ীভাবে মুছে ফেলবেন?</string>
+
+    <!-- Calibration & Device Scan -->
+    <string name="calib_title">ক্যালিব্রেশন সেন্টার</string>
+    <string name="calib_subtitle">৪৬টি হেডসেট প্রিসেট, লেন্স ডিস্টর্শন, IPD, হেড ও হ্যান্ড ক্যালিব্রেশন</string>
+    <string name="calib_ipd">চোখের মধ্যবর্তী দূরত্ব (IPD)</string>
+    <string name="calib_fov">দেখার ক্ষেত্র (FOV)</string>
+    <string name="calib_barrel">ব্যারেল ডিস্টর্শন (k1/k2)</string>
+    <string name="calib_chromatic">ক্রোম্যাটিক কারেকশন</string>
+    <string name="calib_hand_sens">হ্যান্ড পিন্চ সেন্সিটিভিটি</string>
+    <string name="device_title">ডিভাইস কম্প্যাটিবিলিটি সেন্টার</string>
+    <string name="device_subtitle">হার্ডওয়্যার সেন্সর, জিপিইউ, কোডেক ও ফলব্যাক ডায়াগনস্টিকস</string>
+    <string name="device_apply_rec">প্রস্তাবিত প্রোফাইল প্রয়োগ করুন</string>
+    <string name="support_supported">সমর্থিত</string>
+    <string name="support_fallback">বিকল্প মোড</string>
+    <string name="support_unavailable">উপলব্ধ নয়</string>
+
+    <!-- User Manual -->
+    <string name="manual_title">USER MANUAL</string>
+    <string name="manual_subtitle">JIM-VR-এর প্রতিটি ফিচারের সম্পূর্ণ অফলাইন গাইড (২৭টি অধ্যায়)</string>
+    <string name="manual_search_hint">গাইড খুঁজুন (যেমন: পিন্চ, সিনেমা, Shizuku, রেকর্ড)…</string>
+    <string name="manual_when_to_use">কখন ব্যবহার করবেন</string>
+    <string name="manual_steps">ধাপে ধাপে নির্দেশনা</string>
+    <string name="manual_controls">বাটন ও জেসচার</string>
+    <string name="manual_example">সহজ উদাহরণ</string>
+    <string name="manual_mistakes">সাধারণ ভুল ও সমাধান</string>
+    <string name="manual_requirements">প্রয়োজনীয়তা ও অনুমতি</string>
+
+    <!-- Settings & About -->
+    <string name="settings_title">সেটিংস</string>
+    <string name="settings_language_section">ভাষা (English ↔ বাংলা)</string>
+    <string name="settings_graphics_section">গ্রাফিক্স ও পারফরম্যান্স</string>
+    <string name="settings_audio_section">স্প্যাশাল অডিও ও অ্যাকোস্টিকস</string>
+    <string name="settings_tracking_section">হেড ও হ্যান্ড ট্র্যাকিং</string>
+    <string name="settings_reset_section">রিসেট ও সহায়তা</string>
+    <string name="settings_reset_btn">অ্যাপ সেটিংস রিসেট করুন</string>
+    <string name="settings_reset_confirm">JIM-VR-এর ক্যালিব্রেশন ও সেটিংস ডিফল্টে ফেরত আনবেন? আপনার সংরক্ষিত রেকর্ডিং বা ব্যক্তিগত ফাইল কখনোই মুছবে না।</string>
+    <string name="settings_about_title">JIM-VR সম্পর্কে ও লাইসেন্স</string>
+    <string name="settings_version_label">JIM-VR v2.0.0 — ক্লিন-স্লেট অ্যান্ড্রয়েড স্প্যাশাল এক্সআর প্ল্যাটফর্ম</string>
+    <string name="perm_camera_rationale">JIM-VR কেবল আপনার ফোনের ভেতরেই হ্যান্ড ট্র্যাকিং, ক্যামেরা পাসথ্রু, ARCore 6DoF ও Onubad OCR-এর জন্য ক্যামেরা ব্যবহার করে। অনুমতি না দিলেও গেজ, টাচ ও কন্ট্রোলার দিয়ে অ্যাপ চলবে।</string>
+    <string name="perm_mic_rationale">কেবল ভয়েস কমান্ড বা মাইকসহ স্ক্রিন রেকর্ডিং চালু করলে JIM-VR মাইক্রোফোন ব্যবহার করে।</string>
+    <string name="error_generic_next">ফিচারটি চালু করা যায়নি। অনুমতি যাচাই করুন অথবা আবার চেষ্টা করুন।</string>
+</resources>

@@ -1,6 +1,211 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">JIM VR</string>
-    <string name="recording_channel_name">VR Screen Recording</string>
-    <string name="recording_notification_title">JIM VR is recording</string>
-    <string name="recording_notification_text">Tap to return to VR workspace or stop recording.</string>
+    <string name="app_name">JIM-VR</string>
+    <string name="brand_tagline">Next-Generation Android Spatial XR</string>
+
+    <!-- Navigation & Dock -->
+    <string name="nav_home">Home</string>
+    <string name="nav_apps">Apps</string>
+    <string name="nav_places">Places</string>
+    <string name="nav_cinema">Cinema</string>
+    <string name="nav_arcade">Arcade</string>
+    <string name="nav_windows">Windows</string>
+    <string name="nav_manual">USER MANUAL</string>
+    <string name="nav_settings">Settings</string>
+    <string name="nav_recording">Record</string>
+    <string name="nav_calibration">Calibrate</string>
+    <string name="nav_phone_link">Phone Link</string>
+    <string name="nav_controllers">Controllers</string>
+    <string name="nav_device_info">Device Scan</string>
+    <string name="nav_notifications">Alerts</string>
+
+    <!-- Core Actions -->
+    <string name="action_enter_vr">Enter Spatial VR</string>
+    <string name="action_enter_mono">Explore in 360° (No Headset)</string>
+    <string name="action_recenter">Recenter View</string>
+    <string name="action_quick_settings">Quick Settings</string>
+    <string name="action_search_hint">Search apps, places, games, or manual…</string>
+    <string name="action_how_to_use">How to use this</string>
+    <string name="action_back">Back</string>
+    <string name="action_close">Close</string>
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_confirm">Confirm</string>
+    <string name="action_reset">Reset</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_share">Share</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_play">Play</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_resume">Resume</string>
+    <string name="action_restart">Restart</string>
+    <string name="action_stop">Stop</string>
+    <string name="action_voice_command">Voice Command</string>
+    <string name="action_language_toggle">বাংলা</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_welcome_title">Welcome to JIM-VR</string>
+    <string name="onboarding_welcome_body">Turn your Android phone into a realistic spatial VR platform with 26 animated worlds, giant-screen Cinema, playable VR Arcade, floating workspace, and bare-hand control.</string>
+    <string name="onboarding_pick_language">Choose Your Language</string>
+    <string name="onboarding_scan_title">Automatic Hardware Compatibility Scan</string>
+    <string name="onboarding_headset_title">Select Your VR Headset</string>
+    <string name="onboarding_headset_no_box">No VR Box right now? No problem — JIM-VR works smoothly in Phone-in-Hand 360° mode too.</string>
+    <string name="onboarding_camera_tip">Tip: Slide open or remove your VR Box front cover so the rear camera can see your hands clearly.</string>
+    <string name="onboarding_finish">Start Exploring JIM-VR</string>
+    <string name="onboarding_next">Continue</string>
+    <string name="onboarding_skip">Skip Setup</string>
+
+    <!-- Home & Navigator -->
+    <string name="home_hero_subtitle">Photorealistic 360° Spatial Workspace</string>
+    <string name="home_active_place">Active Place</string>
+    <string name="home_open_windows">Open Spatial Windows</string>
+    <string name="home_quick_launch">Quick Launch</string>
+    <string name="home_recent_section">Recently Used</string>
+    <string name="home_favorites_section">Favorites</string>
+    <string name="home_folders_section">App Folders</string>
+    <string name="home_create_folder">New Folder</string>
+    <string name="home_level_xp">Level %1$d · %2$d XP</string>
+
+    <!-- Quick Settings & Telemetry -->
+    <string name="qs_sbs_stereo">SBS Stereo VR</string>
+    <string name="qs_hand_tracking">Hand Tracking</string>
+    <string name="qs_gaze_dwell">Gaze Dwell Click</string>
+    <string name="qs_passthrough">Camera Passthrough</string>
+    <string name="qs_spatial_audio">Spatial Audio</string>
+    <string name="qs_reduced_motion">Reduced Motion</string>
+    <string name="qs_immersion_level">Environment Immersion</string>
+    <string name="tracking_6dof">6DoF (ARCore)</string>
+    <string name="tracking_3dof">3DoF (Gyro)</string>
+    <string name="tracking_no_gyro">No-Gyro Visual</string>
+    <string name="tracking_touch">Touch / Manual</string>
+
+    <!-- Window Manager -->
+    <string name="wm_title">Spatial Window Manager</string>
+    <string name="wm_subtitle">Organize floating workspace windows inside JIM-VR</string>
+    <string name="wm_layout_single">Single</string>
+    <string name="wm_layout_dual">Dual</string>
+    <string name="wm_layout_triple">Triple Arc</string>
+    <string name="wm_layout_stacked">Stacked</string>
+    <string name="wm_layout_cinema">Cinema</string>
+    <string name="wm_layout_custom">Custom</string>
+    <string name="wm_anchor_world">World Pinned</string>
+    <string name="wm_anchor_wall">Wall Surface</string>
+    <string name="wm_anchor_desk">Desk Surface</string>
+    <string name="wm_anchor_head">Head Follow</string>
+    <string name="wm_hide_all">Hide Windows</string>
+    <string name="wm_show_all">Restore Windows</string>
+    <string name="wm_empty">No spatial windows open yet. Launch any built-in spatial app or web app below.</string>
+
+    <!-- Places -->
+    <string name="places_title">Photorealistic Places</string>
+    <string name="places_subtitle">26 animated 360° Natural, Luxury &amp; Atmospheric worlds</string>
+    <string name="places_cat_all">All (26)</string>
+    <string name="places_cat_natural">Natural (10)</string>
+    <string name="places_cat_luxury">Luxury (7)</string>
+    <string name="places_cat_atmospheric">Atmospheric (9)</string>
+    <string name="places_enter">Enter Place</string>
+    <string name="places_set_home">Set as Home</string>
+    <string name="places_lighting_day">Day</string>
+    <string name="places_lighting_sunset">Sunset</string>
+    <string name="places_lighting_night">Night</string>
+    <string name="places_lighting_auto">Auto Time</string>
+    <string name="places_ambience_volume">Environmental Ambience</string>
+
+    <!-- Cinema -->
+    <string name="cinema_title">JIM-VR Cinema Theater</string>
+    <string name="cinema_subtitle">2D, SBS 3D, OU 3D, 180° &amp; 360° giant-screen theater</string>
+    <string name="cinema_pick_local">Pick Local Video</string>
+    <string name="cinema_pick_subtitle">Load Subtitles (.srt/.vtt)</string>
+    <string name="cinema_web_url_hint">Paste direct stream or YouTube URL…</string>
+    <string name="cinema_launch_theater">Enter Cinema Theater</string>
+    <string name="cinema_style_luxury">Luxury Cinema Hall</string>
+    <string name="cinema_style_curved">Curved Giant Screen</string>
+    <string name="cinema_style_private">Private Dark Theater</string>
+    <string name="cinema_screen_size">Screen Size</string>
+    <string name="cinema_screen_distance">Distance</string>
+    <string name="cinema_screen_curvature">Curvature</string>
+    <string name="cinema_theater_lighting">Hall Dimming</string>
+    <string name="cinema_playback_speed">Playback Speed</string>
+
+    <!-- Arcade -->
+    <string name="arcade_title">JIM-VR Arcade</string>
+    <string name="arcade_subtitle">16 distinct playable VR games across 9 categories</string>
+    <string name="arcade_best_score">Best: %1$d</string>
+    <string name="arcade_achievements">Achievements</string>
+    <string name="arcade_history">Game History</string>
+    <string name="arcade_tutorial">How to Play</string>
+
+    <!-- Phone App Ecosystem & Phone Link -->
+    <string name="apps_title">Spatial Apps &amp; Phone Ecosystem</string>
+    <string name="apps_subtitle">Native spatial apps, web apps, optional Shizuku &amp; Phone Link</string>
+    <string name="apps_tab_native">Built-In Spatial</string>
+    <string name="apps_tab_installed">Phone Apps</string>
+    <string name="apps_tab_shizuku">Advanced (Shizuku)</string>
+    <string name="apps_badge_native">Spatial Native</string>
+    <string name="apps_badge_web">Spatial Web Ready</string>
+    <string name="apps_badge_shizuku">Shizuku Embedded</string>
+    <string name="apps_badge_drm">DRM Protected</string>
+    <string name="apps_badge_external">External App</string>
+    <string name="apps_drm_notice">This app uses Android FLAG_SECURE / DRM protection. Android blocks virtual displays from capturing it; open externally to view safely.</string>
+    <string name="shizuku_status_off">Zero-Shizuku Mode Active (Default)</string>
+    <string name="shizuku_status_ready">Shizuku Authorized &amp; Ready</string>
+    <string name="shizuku_wizard_title">Optional Shizuku Setup Wizard</string>
+    <string name="shizuku_wizard_desc">Normal JIM-VR works without Shizuku. Only enable Shizuku if you want to test running compatible third-party Android apps inside virtual displays on Android 11–16.</string>
+    <string name="phone_link_title">JIM-VR Phone Link</string>
+    <string name="phone_link_subtitle">Mirror a second Android phone into a floating VR window over local Wi-Fi or USB</string>
+    <string name="phone_link_receiver">VR Receiver Mode (This Phone in Headset)</string>
+    <string name="phone_link_sender">Companion Sender Mode (2nd Phone)</string>
+    <string name="phone_link_disclaimer">Phone Link mirrors a companion screen via authorized Android MediaProjection over local LAN/USB (not local virtualization; DRM apps appear black).</string>
+
+    <!-- Recording -->
+    <string name="rec_title">VR Recording Center</string>
+    <string name="rec_subtitle">SBS, Single-Eye, 16:9 Landscape &amp; 9:16 Vertical capture</string>
+    <string name="rec_start">Start Recording</string>
+    <string name="rec_stop">Stop &amp; Save</string>
+    <string name="rec_mic_audio">Include Microphone Audio</string>
+    <string name="rec_consent_note">Android 14+ requires fresh screen capture consent for each recording session. DRM-protected content appears black.</string>
+    <string name="rec_history_title">Saved Recordings (Movies/JIM VR)</string>
+    <string name="rec_empty">No recordings saved yet. Tap Start Recording above to capture your first VR clip.</string>
+    <string name="rec_delete_confirm">Delete this recording permanently from Movies/JIM VR?</string>
+
+    <!-- Calibration & Device Scan -->
+    <string name="calib_title">Calibration Center</string>
+    <string name="calib_subtitle">46 VR headset presets, optical distortion, IPD, head &amp; hand calibration</string>
+    <string name="calib_ipd">Interpupillary Distance (IPD)</string>
+    <string name="calib_fov">Field of View (FOV)</string>
+    <string name="calib_barrel">Barrel Distortion (k1/k2)</string>
+    <string name="calib_chromatic">Chromatic Correction</string>
+    <string name="calib_hand_sens">Hand Pinch Sensitivity</string>
+    <string name="device_title">Device Compatibility Center</string>
+    <string name="device_subtitle">Live hardware sensor, GPU, codec &amp; fallback diagnostics</string>
+    <string name="device_apply_rec">Apply Recommended Profile</string>
+    <string name="support_supported">Supported</string>
+    <string name="support_fallback">Fallback Mode</string>
+    <string name="support_unavailable">Unavailable</string>
+
+    <!-- User Manual -->
+    <string name="manual_title">USER MANUAL</string>
+    <string name="manual_subtitle">Complete offline step-by-step guide to every JIM-VR feature (27 guides)</string>
+    <string name="manual_search_hint">Search guides (e.g., pinch, cinema, Shizuku, record)…</string>
+    <string name="manual_when_to_use">When to Use</string>
+    <string name="manual_steps">Step-by-Step Instructions</string>
+    <string name="manual_controls">Buttons &amp; Gestures</string>
+    <string name="manual_example">Simple Example</string>
+    <string name="manual_mistakes">Common Mistakes &amp; Fixes</string>
+    <string name="manual_requirements">Requirements &amp; Permissions</string>
+
+    <!-- Settings & About -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_language_section">Language (English ↔ বাংলা)</string>
+    <string name="settings_graphics_section">Graphics &amp; Performance</string>
+    <string name="settings_audio_section">Spatial Audio &amp; Acoustics</string>
+    <string name="settings_tracking_section">Head &amp; Hand Tracking</string>
+    <string name="settings_reset_section">Reset &amp; Support</string>
+    <string name="settings_reset_btn">Reset App Settings</string>
+    <string name="settings_reset_confirm">Reset JIM-VR calibration and preferences to defaults? Your saved recordings and personal phone files will NOT be touched.</string>
+    <string name="settings_about_title">About JIM-VR &amp; Licenses</string>
+    <string name="settings_version_label">JIM-VR v2.0.0 — Clean-Slate Android Spatial XR Platform</string>
+    <string name="perm_camera_rationale">JIM-VR uses the rear camera strictly on your phone for bare-hand tracking, camera passthrough, ARCore 6DoF, or Onubad OCR. You can deny this and still use Gaze, Touch, or Controllers.</string>
+    <string name="perm_mic_rationale">JIM-VR uses your microphone only when you record voice narration or tap Voice Commands.</string>
+    <string name="error_generic_next">Something could not start. Check permissions or tap Retry.</string>
 </resources>
