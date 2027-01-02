@@ -1,18 +1,34 @@
-# JIM-VR R8 / ProGuard Rules
+# JIM-VR v3.0 R8 / ProGuard Rules (based on proven Loomis-VR rules)
 
--keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
--keep class com.jimvr.core.** { *; }
--keep class com.jimvr.xr.apps.IJvShellService** { *; }
--keep class com.jimvr.xr.apps.ShizukuVirtualDisplayService { *; }
-
-# Shizuku API
+# ---- Shizuku ShellService ----
+-keep class com.jimvr.xr.ShellService { <init>(android.content.Context); *; }
+-keep class com.jimvr.xr.IShellService { *; }
+-keep class com.jimvr.xr.IShellService$Stub { *; }
+-keep class com.jimvr.xr.IShellService$Stub$Proxy { *; }
 -keep class rikka.shizuku.** { *; }
--keep class moe.shizuku.server.** { *; }
+-keep class moe.shizuku.** { *; }
+-keep class dev.rikka.** { *; }
 
-# MediaPipe & ARCore
+# ---- MediaPipe Hand Landmarker ----
 -keep class com.google.mediapipe.** { *; }
--keep class com.google.ar.core.** { *; }
--dontwarn com.google.ar.core.**
 -dontwarn com.google.mediapipe.**
--dontwarn org.slf4j.**
--dontwarn java.lang.invoke.MethodHandle
+
+# ---- Flogger (used by MediaPipe) ----
+-keep class com.google.common.flogger.** { *; }
+-dontwarn com.google.common.flogger.**
+
+# ---- Protobuf Lite (used by MediaPipe) ----
+-keep class com.google.protobuf.** { *; }
+-keep class * extends com.google.protobuf.GeneratedMessageLite { *; }
+-dontwarn com.google.protobuf.**
+
+# ---- ARCore (optional 6DoF room tracking) ----
+-keep class com.google.ar.core.** { *; }
+-dontwarn com.google.ar.**
+
+# ---- WebView & JS Safety ----
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
+-renamesourcefileattribute SourceFile

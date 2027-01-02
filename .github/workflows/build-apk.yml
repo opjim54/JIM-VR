@@ -48,10 +48,10 @@ jobs:
         with:
           gradle-version: "8.14.3"
 
-      - name: Run Pure-JVM & Android Robolectric Test Suites
+      - name: Run Spatial Unit Test Suite
         shell: bash
         run: |
-          gradle :core:test :app:testDebugUnitTest --no-daemon --stacktrace
+          gradle :app:testDebugUnitTest --no-daemon --stacktrace
 
       - name: Prepare Release Signing Keystore
         shell: bash
@@ -102,7 +102,7 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             VERSION_TAG="${GITHUB_REF_NAME}"
           else
-            VERSION_TAG="v2.0.${GITHUB_RUN_NUMBER}"
+            VERSION_TAG="v3.0.${GITHUB_RUN_NUMBER}"
           fi
 
           OUT_NAME="JIM-VR-${VERSION_TAG}.apk"
@@ -132,16 +132,16 @@ jobs:
           name: "JIM-VR ${{ steps.apk.outputs.tag }}"
           generate_release_notes: true
           body: |
-            Automated **JIM-VR v2.0.0** clean-slate signed Android APK release (`${{ steps.apk.outputs.apk_name }}`).
+            Automated **JIM-VR v3.0.0** signed Android APK release (`${{ steps.apk.outputs.apk_name }}`).
 
             ### Highlights
-            - Clean-slate multi-module architecture (`:core` pure-JVM + `:app` OpenGL ES 3.0 & Jetpack Compose)
-            - 26 photorealistic animated 360° Places (20 CC0 photographed HDRIs + 6 custom 360° renders)
-            - Giant-Screen VR Cinema (2D, SBS 3D, OU 3D, 180°, 360°) with Media3 ExoPlayer & Room Acoustics Reverb
-            - 16 genuinely distinct playable games across all 9 Arcade categories + persistent XP, scores & achievements
-            - Complete Phone App Ecosystem: Native Spatial Apps, Web Spatial Windows, Zero-Shizuku default, optional Shizuku Wizard & Local Wi-Fi/USB Phone Link
-            - Dedicated offline searchable bilingual **USER MANUAL** (27 guides in English & বাংলা)
-            - Full English ↔ বাংলা UI localization & Android 7.0–16+ (API 24–36) capability-adaptive compatibility
+            - Pure native **OpenGL ES 3.0** spatial engine (built on [Loomis VR](https://github.com/EdoardoTosin/Loomis-VR) under GPL-3.0) — zero Compose/DataStore/MLKit startup overhead
+            - **Start VR (Headset Stereo)** & **Single Screen (Phone Check Mode)** launch flow with one-tap permission setup
+            - **VisionOS / Meta Quest Floating Curved Frosted-Glass UI:** curved pill dock (`YouTube`, `Browser`, `Cinema`, `Kopa`, `Apps`, `More`), floating `More` app grid, instant `Places` photo selector, bilingual English ↔ বাংলা UI, floating VisionOS keyboard, wrist palm menu, Calculator, Notes, Clock, Lens & Settings
+            - **Instant Animated 360° Environments:** 26 photorealistic 2048×1024 panoramas with real-time GPU atmospheric effects (aurora, stars, snow, rain, water ripples, underwater caustics, lantern glow, sakura petals) + live camera passthrough (`My Room`)
+            - **Animated Luxury Cinema Hall + Zero-Shizuku Floating YouTube & Browser:** instant theater environment switch, giant 3D `MediaPlayer → SurfaceTexture` screen with local video picker, Cinema media control bar, and live floating 3D `WebView` windows
+            - **4 Stereo 3D OpenGL ES 3.0 Hand-Tracked VR Games:** *Kopa Katana 3D* (hand-tracked 3D sword cube-slicing + 3D sky lanterns + combo `x8`), *Space Blaster 3D*, *Sky Ring Flight 3D*, and *Neon Archery 3D*
+            - **Crash-Proof Android 8.0–16 (API 26–36) Hardening:** 3-tier `SafeEglConfigChooser`, Accelerometer+Magnetometer no-gyro fallback, MediaPipe `NativeCrashGuard` GPU→CPU fallback, opt-in ARCore Room mode, and API-guarded thermal/recorder paths
           files: ${{ steps.apk.outputs.apk_path }}
           draft: false
           prerelease: false
