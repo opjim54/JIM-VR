@@ -32,9 +32,28 @@ data class PlaceEntry(
  */
 class Environment(private val drawQuad: () -> Unit, private val assets: AssetManager? = null) {
     private val sky = Program(Shaders.SCREEN_V, Shaders.SKY_F)
+    private val videoSphere = runCatching { Program(Shaders.SCREEN_V, Shaders.VIDEO_SPHERE_F) }.getOrNull()
+    private val panoW = if (Gl.maxTextureSize() >= 4096) 4096 else 2048
+    private val panoH = panoW / 2
     private var pano: Target? = null
     private var cameraTex = 0
     private var cameraSize = 0 to 0
+
+    // Immersive 360° / 180° Live VR Video Sphere (for Cinema local VR movies & YouTube/Browser VR videos!)
+    var videoSphereTex = 0
+    var videoSphereMatrix: FloatArray? = null
+    /** 0 = off, 1 = 360° full sphere, 2 = 180° VR180 dome */
+    var videoSphereMode = 0
+    /** 0 = Mono, 1 = Side-by-Side (SBS), 2 = Top-Bottom (TB) */
+    var videoStereoMode = 0
+    var videoZoom = 1.0f
+    var brightness = 1.0f
+    var sharpness = 0.45f
+    var comfortVignette = 0f
+    val flashDir = floatArrayOf(0f, 0f, -1f)
+    var speedLines = 0f
+    private var loadedPanoW = 2048
+    private var loadedPanoH = 1024
 
     private val camBlit = runCatching { Program(Shaders.SCREEN_V, Shaders.CAM_F) }.getOrNull()
     private var camExtTex = 0
@@ -129,12 +148,13 @@ class Environment(private val drawQuad: () -> Unit, private val assets: AssetMan
         if (panoKind == kind) return true
         val place = placeFor(kind) ?: return false
         panoKind = -1
-        val target = pano ?: Target(PANO_W, PANO_H, mipmaps = true, repeat = true).also { pano = it }
         glBindFramebuffer(GL_FRAMEBUFFER, 0)
         val bmp = runCatching {
             assets?.open("environments/${place.id}.webp")?.use { BitmapFactory.decodeStream(it) }
         }.onFailure { Log.e("JIM-VR", "env ${place.id}", it) }.getOrNull()
         if (bmp == null) {
+            val target = pano ?: Target(panoW, panoH, mipmaps = true, repeat = true).also { pano = it }
+            loadedPanoW = target.width; loadedPanoH = target.height
             target.bind()
             glDisable(GL_SCISSOR_TEST)
             glDisable(GL_BLEND)
@@ -142,15 +162,27 @@ class Environment(private val drawQuad: () -> Unit, private val assets: AssetMan
             glClear(GL_COLOR_BUFFER_BIT)
             glBindFramebuffer(GL_FRAMEBUFFER, 0)
             glEnable(GL_BLEND)
+            Gl.bind(0, target.tex)
+            glGenerateMipmap(GL_TEXTURE_2D)
         } else {
-            val full = if (bmp.width == PANO_W && bmp.height == PANO_H) bmp
-            else Bitmap.createScaledBitmap(bmp, PANO_W, PANO_H, true).also { if (it !== bmp) bmp.recycle() }
+            // Preserve native source resolution up to GPU max texture cap (no artificial upscaling blur!).
+            val srcW = bmp.width.coerceAtLeast(512).coerceAtMost(panoW)
+            val srcH = bmp.height.coerceAtLeast(256).coerceAtMost(panoH)
+            val full = if (bmp.width == srcW && bmp.height == srcH) bmp
+            else Bitmap.createScaledBitmap(bmp, srcW, srcH, true).also { if (it !== bmp) bmp.recycle() }
+            val existing = pano
+            val target = if (existing != null && existing.width == srcW && existing.height == srcH) existing
+            else {
+                existing?.release()
+                Target(srcW, srcH, mipmaps = true, repeat = true).also { pano = it }
+            }
+            loadedPanoW = srcW; loadedPanoH = srcH
             Gl.bind(0, target.tex)
             GLUtils.texSubImage2D(GL_TEXTURE_2D, 0, 0, 0, full)
+            Gl.applyAnisotropy(target.tex)
             full.recycle()
+            glGenerateMipmap(GL_TEXTURE_2D)
         }
-        Gl.bind(0, target.tex)
-        glGenerateMipmap(GL_TEXTURE_2D)
         panoKind = kind
         return true
     }
@@ -385,9 +417,29 @@ class Environment(private val drawQuad: () -> Unit, private val assets: AssetMan
         return if (abs(y) >= abs(x)) (if (y >= 0f) 0 else 180) else (if (x >= 0f) 90 else 270)
     }
 
-    fun draw(head: FloatArray, tan: FloatArray, viewProj: FloatArray, eye: FloatArray) {
+    fun draw(head: FloatArray, tan: FloatArray, viewProj: FloatArray, eye: FloatArray, eyeIndex: Int = 0) {
         glDisable(GL_BLEND)
         glDisable(GL_DEPTH_TEST)
+
+        // Live Immersive 360° / 180° Monoscopic & Stereoscopic (SBS / TB) VR Video Sphere Projection
+        if (videoSphereMode != 0 && videoSphereTex != 0 && videoSphere != null) {
+            videoSphere.use()
+            Gl.bind(0, videoSphereTex, GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
+            glUniform1i(videoSphere["uTex"], 0)
+            glUniformMatrix4fv(videoSphere["uHead"], 1, false, head, 0)
+            glUniformMatrix4fv(videoSphere["uTexM"], 1, false, videoSphereMatrix ?: IDENTITY, 0)
+            glUniform4fv(videoSphere["uTan"], 1, tan, 0)
+            glUniform1i(videoSphere["uMode180"], if (videoSphereMode == 2) 1 else 0)
+            glUniform1i(videoSphere["uStereoMode"], videoStereoMode)
+            glUniform1i(videoSphere["uEyeIndex"], eyeIndex)
+            glUniform1f(videoSphere["uZoom"], videoZoom)
+            glUniform1f(videoSphere["uBrightness"], brightness)
+            glUniform1f(videoSphere["uFade"], 1f)
+            drawQuad()
+            glEnable(GL_BLEND)
+            return
+        }
+
         sky.use()
         Gl.bind(0, texture)
         glUniform1i(sky["uEnv"], 0)
@@ -401,6 +453,12 @@ class Environment(private val drawQuad: () -> Unit, private val assets: AssetMan
         val anim = overrideAnimMode ?: placeFor(shown)?.animMode ?: Shaders.ANIM_NONE
         glUniform1i(sky["uAnimMode"], anim)
         glUniform1f(sky["uCinemaGlow"], cinemaGlow)
+        glUniform2f(sky["uEnvInvSize"], 1f / loadedPanoW, 1f / loadedPanoH)
+        glUniform3fv(sky["uFlashDir"], 1, flashDir, 0)
+        glUniform1f(sky["uSpeedLines"], speedLines)
+        glUniform1f(sky["uSharpness"], if (loadedPanoW >= 3840) sharpness * 0.85f else sharpness * 0.55f)
+        glUniform1f(sky["uBrightness"], brightness)
+        glUniform1f(sky["uComfortVignette"], comfortVignette)
         drawQuad()
         glEnable(GL_BLEND)
         if (shown == CAMERA && roomPano != null && livePainter != null) {
@@ -421,12 +479,17 @@ class Environment(private val drawQuad: () -> Unit, private val assets: AssetMan
         const val CAMERA = 3
         const val PHOTO_BASE = 4
 
-        /** All 26 photorealistic 360° animated worlds (ordered with signature favorites first!). */
+        /** All 31 photorealistic 360° HD animated worlds (including 4K Cinema with Real People, 3 VR Horror worlds, Neon Dojo & Bowling Hall!). */
         val PLACES = listOf(
             PlaceEntry("mountain_valley", "Sunrise Valley", "সূর্যোদয় পাহাড়", Shaders.ANIM_NONE),
             PlaceEntry("night_sky", "Starry Night", "তারা ভরা রাত", Shaders.ANIM_STARS),
             PlaceEntry("aurora_borealis", "Aurora Sky", "অরোরা আকাশ", Shaders.ANIM_AURORA),
-            PlaceEntry("luxury_cinema", "Cinema Hall", "সিনেমা হল", Shaders.ANIM_CINEMA),
+            PlaceEntry("luxury_cinema", "IMAX Cinema", "লাক্সারি সিনেমা", Shaders.ANIM_CINEMA),
+            PlaceEntry("neon_dojo", "Neon Dojo", "নিয়ন ডোজো", Shaders.ANIM_LANTERNS),
+            PlaceEntry("bowling_alley", "Cosmic Bowling", "বোলিং হল", Shaders.ANIM_NONE),
+            PlaceEntry("horror_asylum", "Haunted Asylum", "ভৌতিক হাসপাতাল", Shaders.ANIM_HORROR_ASYLUM),
+            PlaceEntry("horror_mansion", "Haunted Mansion", "ভৌতিক প্রাসাদ", Shaders.ANIM_HORROR_MANSION),
+            PlaceEntry("horror_forest", "Cursed Forest", "অভিশপ্ত বন", Shaders.ANIM_HORROR_FOREST),
             PlaceEntry("sunset_beach", "Sunset Beach", "সূর্যাস্ত সৈকত", Shaders.ANIM_LANTERNS),
             PlaceEntry("tropical_beach", "Tropical Ocean", "সমুদ্র সৈকত", Shaders.ANIM_WATER),
             PlaceEntry("lakeside_cabin", "Lakeside", "হ্রদের পাড়", Shaders.ANIM_WATER),
@@ -452,7 +515,12 @@ class Environment(private val drawQuad: () -> Unit, private val assets: AssetMan
         )
 
         val CINEMA_KIND = PHOTO_BASE + PLACES.indexOfFirst { it.id == "luxury_cinema" }
-        val KOPA_KIND = PHOTO_BASE + PLACES.indexOfFirst { it.id == "sunset_beach" }
+        val KOPA_KIND = PHOTO_BASE + PLACES.indexOfFirst { it.id == "neon_dojo" }
+        val BOWLING_KIND = PHOTO_BASE + PLACES.indexOfFirst { it.id == "bowling_alley" }
+        val COASTER_KIND = PHOTO_BASE + PLACES.indexOfFirst { it.id == "mountain_valley" }
+        val HORROR_ASYLUM_KIND = PHOTO_BASE + PLACES.indexOfFirst { it.id == "horror_asylum" }
+        val HORROR_MANSION_KIND = PHOTO_BASE + PLACES.indexOfFirst { it.id == "horror_mansion" }
+        val HORROR_FOREST_KIND = PHOTO_BASE + PLACES.indexOfFirst { it.id == "horror_forest" }
         val SPACE_KIND = PHOTO_BASE + PLACES.indexOfFirst { it.id == "deep_space" }
         val FLIGHT_KIND = PHOTO_BASE + PLACES.indexOfFirst { it.id == "mountain_valley" }
         val ARCHERY_KIND = PHOTO_BASE + PLACES.indexOfFirst { it.id == "night_sky" }

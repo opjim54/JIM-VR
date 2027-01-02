@@ -102,7 +102,7 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             VERSION_TAG="${GITHUB_REF_NAME}"
           else
-            VERSION_TAG="v3.0.${GITHUB_RUN_NUMBER}"
+            VERSION_TAG="v5.0.${GITHUB_RUN_NUMBER}"
           fi
 
           OUT_NAME="JIM-VR-${VERSION_TAG}.apk"
@@ -132,16 +132,16 @@ jobs:
           name: "JIM-VR ${{ steps.apk.outputs.tag }}"
           generate_release_notes: true
           body: |
-            Automated **JIM-VR v3.0.0** signed Android APK release (`${{ steps.apk.outputs.apk_name }}`).
+            Automated **JIM-VR v5.0.0** signed Android APK release (`${{ steps.apk.outputs.apk_name }}`).
 
-            ### Highlights
-            - Pure native **OpenGL ES 3.0** spatial engine (built on [Loomis VR](https://github.com/EdoardoTosin/Loomis-VR) under GPL-3.0) — zero Compose/DataStore/MLKit startup overhead
-            - **Start VR (Headset Stereo)** & **Single Screen (Phone Check Mode)** launch flow with one-tap permission setup
-            - **VisionOS / Meta Quest Floating Curved Frosted-Glass UI:** curved pill dock (`YouTube`, `Browser`, `Cinema`, `Kopa`, `Apps`, `More`), floating `More` app grid, instant `Places` photo selector, bilingual English ↔ বাংলা UI, floating VisionOS keyboard, wrist palm menu, Calculator, Notes, Clock, Lens & Settings
-            - **Instant Animated 360° Environments:** 26 photorealistic 2048×1024 panoramas with real-time GPU atmospheric effects (aurora, stars, snow, rain, water ripples, underwater caustics, lantern glow, sakura petals) + live camera passthrough (`My Room`)
-            - **Animated Luxury Cinema Hall + Zero-Shizuku Floating YouTube & Browser:** instant theater environment switch, giant 3D `MediaPlayer → SurfaceTexture` screen with local video picker, Cinema media control bar, and live floating 3D `WebView` windows
-            - **4 Stereo 3D OpenGL ES 3.0 Hand-Tracked VR Games:** *Kopa Katana 3D* (hand-tracked 3D sword cube-slicing + 3D sky lanterns + combo `x8`), *Space Blaster 3D*, *Sky Ring Flight 3D*, and *Neon Archery 3D*
-            - **Crash-Proof Android 8.0–16 (API 26–36) Hardening:** 3-tier `SafeEglConfigChooser`, Accelerometer+Magnetometer no-gyro fallback, MediaPipe `NativeCrashGuard` GPU→CPU fallback, opt-in ARCore Room mode, and API-guarded thermal/recorder paths
+            ### What's New in v5.0.0
+            - **Adaptive Quality & Performance Profiles:** Selectable **Low / Medium / High / Ultra** eye buffer scaling + **Battery Saver / Balanced / Performance / High Quality** profiles, adaptive CAS sharpness, brightness & hardware anisotropic filtering (`GL_EXT_texture_filter_anisotropic`)
+            - **True 360° / 180° Monoscopic & Stereoscopic (`SBS` / `TB`) Video:** Per-eye UV splitting inside `VIDEO_SPHERE_F`, zoom (`70–160%`), brightness, playback speed (`0.5×–2.0×`) via `PlaybackParams`, and native decoded resolution up to `3840×2160`
+            - **Hybrid WebXR VR Browser:** Honest `navigator.xr` & `isSessionSupported('immersive-vr')` probe (never faked), forward/back/reload/JS toggle/clear cookies & cache, history persistence, all 9 official WebXR sample portals, and 1-tap **Chrome (Native WebXR)** handoff
+            - **8-World First-Person Roller Coaster VR:** *Mountain Adventure*, *Snow & Ice*, *Jungle Adventure*, *Neon City*, *Space Coaster*, *Ocean & Island*, *Volcano Adventure*, and *Fantasy World* — with Pause/Resume/Restart, Speed Scale, Comfort Vignette, and wind/rail audio
+            - **Configurable Hand Tracking & Honest Sensor Audit:** Front 8MP / Rear camera selector, Left/Right filter, sensitivity, live gesture labels (`Pinch`, `Open Palm`, `Thumbs Up`, `Pointing`, `Fist / Grab`), and accurate virtual-gyro detection (`oem-pseudo-gyro`)
+            - **Premium 6-Tab Settings Panel:** Organized tabs for **Display**, **VR**, **Hands**, **Video**, **Browser**, and **Perf**
+            - **Core Platform Preserved:** 31 360° worlds, 4K Luxury IMAX Cinema Hall with audience, VR Horror (3 rooms), Cosmic Bowling 3D, Kopa Katana 3D, 10-stage GPU-optimized PBR engine & English ↔ বাংলা UI
           files: ${{ steps.apk.outputs.apk_path }}
           draft: false
           prerelease: false

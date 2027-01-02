@@ -9,7 +9,12 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
-class Program(vertex: String, fragment: String, bindNormal: Boolean = false) {
+class Program(
+    vertex: String,
+    fragment: String,
+    bindNormal: Boolean = false,
+    bindPbrInstanced: Boolean = false,
+) {
     val id: Int = glCreateProgram()
     private val locations = HashMap<String, Int>()
 
@@ -19,11 +24,25 @@ class Program(vertex: String, fragment: String, bindNormal: Boolean = false) {
         glAttachShader(id, v)
         glAttachShader(id, f)
         glBindAttribLocation(id, 0, "aPos")
-        if (bindNormal) {
-            glBindAttribLocation(id, 1, "aNorm")
-            glBindAttribLocation(id, 2, "aUv")
-        } else {
-            glBindAttribLocation(id, 1, "aUv")
+        when {
+            bindPbrInstanced -> {
+                glBindAttribLocation(id, 1, "aNorm")
+                glBindAttribLocation(id, 2, "aCol")
+                glBindAttribLocation(id, 3, "aUv")
+                glBindAttribLocation(id, 4, "iModel0")
+                glBindAttribLocation(id, 5, "iModel1")
+                glBindAttribLocation(id, 6, "iModel2")
+                glBindAttribLocation(id, 7, "iModel3")
+                glBindAttribLocation(id, 8, "iColor")
+                glBindAttribLocation(id, 9, "iMat")
+            }
+            bindNormal -> {
+                glBindAttribLocation(id, 1, "aNorm")
+                glBindAttribLocation(id, 2, "aUv")
+            }
+            else -> {
+                glBindAttribLocation(id, 1, "aUv")
+            }
         }
         glLinkProgram(id)
         val ok = IntArray(1)
@@ -47,15 +66,21 @@ class Program(vertex: String, fragment: String, bindNormal: Boolean = false) {
     }
 }
 
-/** Render target backed by a color texture and optional 16-bit depth renderbuffer (for 3D VR games). */
+/**
+ * Render target backed by a color texture and optional depth attachment.
+ * When [depthTexture] is true, attaches a real sampleable `GL_DEPTH_COMPONENT24` / `GL_DEPTH_COMPONENT16`
+ * texture (`depthTex`) so half-res volumetric fog & bilateral upsampling can read scene depth!
+ */
 class Target(
     val width: Int,
     val height: Int,
     mipmaps: Boolean = false,
     repeat: Boolean = false,
     depth: Boolean = false,
+    depthTexture: Boolean = false,
 ) {
     val tex = Gl.texture(mipmaps, repeat)
+    val depthTex: Int
     private val fbo: Int
     private val depthRbo: Int
 
@@ -67,17 +92,31 @@ class Target(
         fbo = ids[0]
         glBindFramebuffer(GL_FRAMEBUFFER, fbo)
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0)
-        if (depth) {
+
+        var dTex = 0
+        var dRbo = 0
+        if (depthTexture) {
+            val tids = IntArray(1)
+            glGenTextures(1, tids, 0)
+            dTex = tids[0]
+            glBindTexture(GL_TEXTURE_2D, dTex)
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT16, width, height, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, null)
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, dTex, 0)
+        } else if (depth) {
             val rboIds = IntArray(1)
             glGenRenderbuffers(1, rboIds, 0)
-            depthRbo = rboIds[0]
-            glBindRenderbuffer(GL_RENDERBUFFER, depthRbo)
+            dRbo = rboIds[0]
+            glBindRenderbuffer(GL_RENDERBUFFER, dRbo)
             glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, width, height)
-            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depthRbo)
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, dRbo)
             glBindRenderbuffer(GL_RENDERBUFFER, 0)
-        } else {
-            depthRbo = 0
         }
+        depthTex = dTex
+        depthRbo = dRbo
         val status = glCheckFramebufferStatus(GL_FRAMEBUFFER)
         if (status != GL_FRAMEBUFFER_COMPLETE) Log.e("JIM-VR", "incomplete FBO: $status")
         glBindFramebuffer(GL_FRAMEBUFFER, 0)
@@ -89,13 +128,88 @@ class Target(
     }
 
     fun release() {
+        if (depthTex != 0) Gl.delete(depthTex)
         if (depthRbo != 0) glDeleteRenderbuffers(1, intArrayOf(depthRbo), 0)
         glDeleteFramebuffers(1, intArrayOf(fbo), 0)
         Gl.delete(tex)
     }
 }
 
+/**
+ * Step 2 — Cached Directional Shadow Map Target (depth-only FBO updated only when camera moves past threshold).
+ */
+class ShadowTarget(val size: Int = 512) {
+    val depthTex: Int
+    private val fbo: Int
+
+    init {
+        val tids = IntArray(1)
+        glGenTextures(1, tids, 0)
+        depthTex = tids[0]
+        glBindTexture(GL_TEXTURE_2D, depthTex)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT16, size, size, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, null)
+
+        val fids = IntArray(1)
+        glGenFramebuffers(1, fids, 0)
+        fbo = fids[0]
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo)
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depthTex, 0)
+        glDrawBuffers(1, intArrayOf(GL_NONE), 0)
+        glReadBuffer(GL_NONE)
+        val status = glCheckFramebufferStatus(GL_FRAMEBUFFER)
+        if (status != GL_FRAMEBUFFER_COMPLETE) Log.e("JIM-VR", "incomplete shadow FBO: $status")
+        glBindFramebuffer(GL_FRAMEBUFFER, 0)
+    }
+
+    fun bind() {
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo)
+        glViewport(0, 0, size, size)
+    }
+
+    fun release() {
+        glDeleteFramebuffers(1, intArrayOf(fbo), 0)
+        Gl.delete(depthTex)
+    }
+}
+
 object Gl {
+    private const val GL_TEXTURE_MAX_ANISOTROPY_EXT = 0x84FE
+    private const val GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT = 0x84FF
+    private var maxAnisoCached = -1f
+    @Volatile var targetAnisotropy = 2f
+
+    fun maxTextureSize(): Int {
+        val v = IntArray(1)
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, v, 0)
+        return v[0].coerceAtLeast(2048)
+    }
+
+    /** Safely queries hardware max anisotropic filtering (returns 1f if unsupported). */
+    fun maxAnisotropy(): Float {
+        if (maxAnisoCached > 0f) return maxAnisoCached
+        val exts = runCatching { glGetString(GL_EXTENSIONS) }.getOrNull().orEmpty()
+        maxAnisoCached = if (exts.contains("GL_EXT_texture_filter_anisotropic")) {
+            val f = FloatArray(1)
+            glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, f, 0)
+            f[0].coerceAtLeast(1f)
+        } else {
+            1f
+        }
+        return maxAnisoCached
+    }
+
+    fun applyAnisotropy(texId: Int, requested: Float = targetAnisotropy) {
+        val cap = maxAnisotropy()
+        if (cap <= 1f) return
+        val level = requested.coerceIn(1f, cap)
+        glBindTexture(GL_TEXTURE_2D, texId)
+        glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, level)
+    }
+
     fun texture(mipmaps: Boolean = false, repeat: Boolean = false): Int {
         val ids = IntArray(1)
         glGenTextures(1, ids, 0)
@@ -104,6 +218,7 @@ object Gl {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, if (repeat) GL_REPEAT else GL_CLAMP_TO_EDGE)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+        if (mipmaps) applyAnisotropy(ids[0])
         return ids[0]
     }
 

@@ -59,6 +59,12 @@ class StartActivity : ComponentActivity() {
         }
         prefs = Prefs(this)
         lastCrash = JimVrApp.readAndClearCrash(this)
+        intent.getStringExtra("open_mode")?.let { openMode ->
+            prefs.stereo = intent.getBooleanExtra("open_stereo", false)
+            startActivity(Intent(this, VrActivity::class.java).putExtra("open_mode", openMode))
+            finish()
+            return
+        }
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         setContentView(ScrollView(this).apply {
             setBackgroundColor(0xFF060A12.toInt())
@@ -119,7 +125,7 @@ class StartActivity : ComponentActivity() {
         header.addView(iconView, LinearLayout.LayoutParams(dp(54), dp(54)).apply { rightMargin = dp(14) })
         val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         titleCol.addView(label("JIM-VR", 30f, 700, TEXT))
-        titleCol.addView(label(tr("3D Spatial XR · VisionOS & Meta Quest Style", "থ্রিডি স্প্যাশাল ভিআর · ৩৬০° জগৎ ও সিনেমা"), 13f, 500, ACCENT))
+        titleCol.addView(label(tr("4K Spatial XR · VisionOS & Meta Quest Class", "৪কে স্প্যাশাল ভিআর · সিনেমা, হরর ও থ্রিডি গেম"), 13f, 500, ACCENT))
         header.addView(titleCol, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         header.addView(
             pill(if (prefs.bangla) "EN" else "বাংলা", Pill.Tinted, compact = true) {
@@ -142,8 +148,8 @@ class StartActivity : ComponentActivity() {
         card(0xFF10192B.toInt()) {
             addView(label(tr("Enter 3D Virtual World", "থ্রিডি ভিআর জগতে প্রবেশ করুন"), 18f, 700, TEXT))
             addView(body(tr(
-                "Opens directly into animated 360° Places with floating frosted-glass dock, Luxury Cinema Hall, YouTube, Browser & Hand-Tracked 3D Katana VR.",
-                "সরাসরি ৩৬০° জীবন্ত পরিবেশে ভাসমান গ্লাস মেনু, লাক্সারি সিনেমা হল, ইউটিউব, ব্রাউজার ও হ্যান্ড-ট্র্যাকড থ্রিডি কাতানা গেম চালু হবে।",
+                "Razor-sharp 4K 360° Worlds with live phone motion tracking, Luxury IMAX Cinema with audience, VR Horror, Roller Coaster, Bowling 3D, Kopa Katana & WebXR Browser.",
+                "ফোন ঘোরালেই ৩৬০° ৪কে জগৎ, রিয়েল দর্শকসহ লাক্সারি আইম্যাক্স সিনেমা হল, ভিআর হরর, রোলার কোস্টার, বোলিং ও কাতানা থ্রিডি গেম!",
             ), bottom = 14))
 
             if (!hasCamera()) {
@@ -164,6 +170,8 @@ class StartActivity : ComponentActivity() {
         card {
             addView(label(tr("Controls & Immersion", "কন্ট্রোল ও ট্র্যাকিং"), 17f, 700, TEXT))
             addView(body(tr("Use bare hands (MediaPipe), gaze dwell, touch drag in Single Screen, or volume keys / Bluetooth gamepad.", "খালি হাত, তাকিয়ে ক্লিক, ফোনে টাচ ড্র্যাগ অথবা ভলিউম/কন্ট্রোলার দিয়ে চালাতে পারবেন।")))
+            addView(divider())
+            addView(toggleRow(tr("360° Phone Motion Tracking (Gyro)", "৩৬০° ফোন মোশন ট্র্যাকিং (ঘোরালে ঘুরবে)"), prefs.motionLook) { prefs.motionLook = it })
             addView(divider())
             addView(toggleRow(tr("Hand Tracking (3D Katana & Pinch)", "হ্যান্ড ট্র্যাকিং (কাতানা ও পিন্চ)"), prefs.hands) { checked ->
                 if (checked && !hasCamera()) cameraPerm.launch(Manifest.permission.CAMERA)
@@ -228,7 +236,7 @@ class StartActivity : ComponentActivity() {
             input.setOnEditorActionListener { _, _, _ -> save(); input.clearFocus(); true }
         }
 
-        list.addView(label("JIM-VR v3.0 · GPL-3.0 Open Source · Based on Loomis VR Spatial Engine", 12f, 400, TEXT_3).apply {
+        list.addView(label("JIM-VR v4.0 · 4K HD Spatial XR · GPL-3.0 Open Source", 12f, 400, TEXT_3).apply {
             gravity = Gravity.CENTER
             setPadding(dp(8), dp(8), dp(8), 0)
         })

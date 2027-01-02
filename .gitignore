@@ -21,5 +21,6 @@ my-upload-key.jks
 release-out/
 .android-preview/
 reference-projects/
+_backup_v4.0.0/
 *.apk
 *.aab

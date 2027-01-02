@@ -26,7 +26,8 @@ enum class Glyph {
 
 enum class DockIcon {
     YOUTUBE, BROWSER, CINEMA, KOPA, APPS, MORE,
-    PLACES, GAMES_3D, NOTES, CALCULATOR, CLOCK, LANG_BN,
+    PLACES, GAMES_3D, HORROR, COASTER, BOWLING, WEBXR, PERF,
+    NOTES, CALCULATOR, CLOCK, LANG_BN,
     KEYBOARD, RECORD, PC_SCREEN, LENS, ABOUT, MY_ROOM
 }
 
@@ -90,6 +91,11 @@ class TextPainter(context: Context) {
             DockIcon.MORE -> 0xFF475569.toInt() to 0xFF1E293B.toInt()
             DockIcon.PLACES -> 0xFF34D399.toInt() to 0xFF059669.toInt()
             DockIcon.GAMES_3D -> 0xFFFB923C.toInt() to 0xFFEA580C.toInt()
+            DockIcon.HORROR -> 0xFFDC2626.toInt() to 0xFF450A0A.toInt()
+            DockIcon.COASTER -> 0xFF06B6D4.toInt() to 0xFF1D4ED8.toInt()
+            DockIcon.BOWLING -> 0xFFA855F7.toInt() to 0xFF4C1D95.toInt()
+            DockIcon.WEBXR -> 0xFF14B8A6.toInt() to 0xFF0F766E.toInt()
+            DockIcon.PERF -> 0xFF10B981.toInt() to 0xFF065F46.toInt()
             DockIcon.NOTES -> 0xFFFBBF24.toInt() to 0xFFD97706.toInt()
             DockIcon.CALCULATOR -> 0xFFFB923C.toInt() to 0xFFC2410C.toInt()
             DockIcon.CLOCK -> 0xFF334155.toInt() to 0xFF0F172A.toInt()
@@ -154,6 +160,40 @@ class TextPainter(context: Context) {
                 c.drawRoundRect(40f, 68f, 152f, 128f, 28f, 28f, stroke)
                 c.drawLine(66f, 98f, 92f, 98f, stroke); c.drawLine(79f, 85f, 79f, 111f, stroke)
                 c.drawCircle(122f, 90f, 7f, fill); c.drawCircle(134f, 104f, 7f, fill)
+            }
+            DockIcon.HORROR -> {
+                // Spooky glowing ghost / skull silhouette
+                c.drawCircle(96f, 86f, 44f, stroke)
+                c.drawCircle(78f, 84f, 9f, fill); c.drawCircle(114f, 84f, 9f, fill)
+                c.drawLine(78f, 118f, 114f, 118f, stroke)
+                c.drawLine(88f, 118f, 88f, 134f, stroke); c.drawLine(104f, 118f, 104f, 134f, stroke)
+            }
+            DockIcon.COASTER -> {
+                // Thrilling roller coaster hills + loop curve
+                val p = Path().apply {
+                    moveTo(36f, 134f); cubicTo(66f, 52f, 96f, 52f, 112f, 118f)
+                    cubicTo(124f, 152f, 144f, 72f, 158f, 92f)
+                }
+                c.drawPath(p, stroke)
+                c.drawCircle(78f, 74f, 11f, fill)
+            }
+            DockIcon.BOWLING -> {
+                // Bowling ball + 3 finger holes!
+                c.drawCircle(96f, 98f, 48f, fill)
+                val hole = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF4C1D95.toInt(); style = Paint.Style.FILL }
+                c.drawCircle(86f, 78f, 8f, hole); c.drawCircle(108f, 76f, 8f, hole); c.drawCircle(98f, 96f, 8f, hole)
+            }
+            DockIcon.WEBXR -> {
+                // Immersive 360° VR Globe
+                c.drawCircle(96f, 96f, 48f, stroke)
+                c.drawOval(RectF(68f, 48f, 124f, 144f), stroke)
+                c.drawLine(48f, 96f, 144f, 96f, stroke)
+            }
+            DockIcon.PERF -> {
+                // Live FPS / GPU Performance Speedometer
+                c.drawArc(RectF(46f, 52f, 146f, 152f), 160f, 220f, false, stroke)
+                c.drawLine(96f, 104f, 130f, 76f, stroke)
+                c.drawCircle(96f, 104f, 9f, fill)
             }
             DockIcon.NOTES -> {
                 c.drawRoundRect(52f, 44f, 140f, 148f, 14f, 14f, stroke)

@@ -262,6 +262,10 @@ class VrActivity : ComponentActivity(), GLSurfaceView.Renderer, Scene.Host {
 
     private fun applyCamera() {
         if (roomPending || !started || scene == null) return
+        camera.allowLeftHand = prefs.handLeft
+        camera.allowRightHand = prefs.handRight
+        camera.gesturesEnabled = prefs.handGestures
+        camera.sensitivity = prefs.handSensitivity / 100f
         val allowed = level < ThermalGuard.Level.HOT && cameraAllowed()
         if (roomOpened) {
             if (!allowed) {
@@ -269,7 +273,7 @@ class VrActivity : ComponentActivity(), GLSurfaceView.Renderer, Scene.Host {
                 camera.handsStopped()
                 return
             }
-            camera.configure(passthrough = false, hands = false)
+            camera.configure(passthrough = false, hands = false, frontCamera = prefs.handFrontCamera)
             if (room.active || room.resume()) {
                 if (!prefs.hands) camera.handsStopped()
                 return
@@ -278,7 +282,7 @@ class VrActivity : ComponentActivity(), GLSurfaceView.Renderer, Scene.Host {
         }
         val passthrough = prefs.environment == Environment.CAMERA
         if (!allowed && passthrough) post { it.environment.select(Environment.DEFAULT) }
-        camera.configure(allowed && passthrough, allowed && prefs.hands)
+        camera.configure(allowed && passthrough, allowed && prefs.hands, prefs.handFrontCamera)
     }
 
     private val pinchSink = object : PinchDetector.Sink {
@@ -336,7 +340,12 @@ class VrActivity : ComponentActivity(), GLSurfaceView.Renderer, Scene.Host {
 
     override fun settingsChanged() {
         stereo = prefs.stereo
+        val tier = QualityTier.fromIndex(prefs.qualityTier)
+        Gl.targetAnisotropy = tier.maxAnisotropy
         lensDirty = true
+        post { s ->
+            s.syncVisualSettings()
+        }
         runOnUiThread(::applyCamera)
     }
 
@@ -363,6 +372,13 @@ class VrActivity : ComponentActivity(), GLSurfaceView.Renderer, Scene.Host {
     override fun keySound(kind: Int) = clicks.play(kind)
     override fun liveFps(): Int = currentFps
     override fun handLatencyMs(): Int = camera.lastHandLatencyMs
+    override fun sensorModeLabel(): String = head.sensorModeLabel
+    override fun handGestureLabel(): String = if (camera.handDetected) "${camera.lastHandSide} ${camera.lastGestureLabel}".trim() else if (prefs.hands) "Searching…" else "OFF"
+    override fun openInChrome(url: String) = runOnUiThread {
+        if (!WebXrDiagnostics.openInNativeWebXrBrowser(this, url)) {
+            Toast.makeText(this, "No external browser found", Toast.LENGTH_SHORT).show()
+        }
+    }
     override fun exit() = runOnUiThread(::finish)
     override fun onGl(block: () -> Unit) { glView.queueEvent(block) }
 
@@ -444,11 +460,19 @@ class VrActivity : ComponentActivity(), GLSurfaceView.Renderer, Scene.Host {
     private var width = 1
     private var height = 1
     private var lastFrame = 0L
+    private var smoothedFrameMs = 16.6f
     private lateinit var lens: LensGeometry
     private lateinit var lensProgram: Program
+    private var halfFxProgram: Program? = null
+    private var bilateralProgram: Program? = null
+    private var quadVbo = 0
     private var lensMesh = 0
     private var eyes: Target? = null
+    private var monoSceneTarget: Target? = null
+    private var halfFxTarget: Target? = null
     private val headM = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
+    private val sensorHeadM = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
+    private val touchOffsetM = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
     private val view4 = FloatArray(16)
     private val proj = FloatArray(16)
     private val viewProj = FloatArray(16)
@@ -457,7 +481,16 @@ class VrActivity : ComponentActivity(), GLSurfaceView.Renderer, Scene.Host {
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         try {
             lensProgram = Program(Shaders.LENS_V, Shaders.LENS_F)
-            scene = Scene(this, prefs, shell, thermal, room, this).also { if (apps.isNotEmpty()) it.setApps(apps) }
+            halfFxProgram = runCatching { Program(Shaders.SCREEN_V, Shaders.HALFRES_FX_F) }.getOrNull()
+            bilateralProgram = runCatching { Program(Shaders.SCREEN_V, Shaders.BILATERAL_COMP_F) }.getOrNull()
+            quadVbo = Gl.buffer(floatArrayOf(-.5f, -.5f, .5f, -.5f, -.5f, .5f, .5f, .5f))
+            scene = Scene(this, prefs, shell, thermal, room, this).also { s ->
+                if (apps.isNotEmpty()) s.setApps(apps)
+                // Measure real installed APK download size in MB for the live Performance HUD!
+                val apkBytes = runCatching { java.io.File(applicationInfo.sourceDir).length() }.getOrDefault(0L)
+                if (apkBytes > 0L) s.perfStats.apkDownloadMb = apkBytes / (1024f * 1024f)
+                s.openInitialMode(intent.getStringExtra("open_mode"))
+            }
             runOnUiThread(::applyCamera)
         } catch (t: Throwable) {
             Log.e("JIM-VR", "GL init failed", t)
@@ -479,17 +512,34 @@ class VrActivity : ComponentActivity(), GLSurfaceView.Renderer, Scene.Host {
         val now = System.nanoTime()
         val dt = ((now - lastFrame) * 1e-9f).coerceIn(0.001f, 0.05f)
         lastFrame = now
+        val frameMsNow = dt * 1000f
+        smoothedFrameMs += (frameMsNow - smoothedFrameMs) * 0.12f
         statFrames++
         if (statSince == 0L) statSince = now
         if (now - statSince >= 1_000_000_000L) {
             currentFps = (statFrames * 1_000_000_000L / (now - statSince)).toInt().coerceIn(1, 120)
             statFrames = 0; statSince = now
         }
+        s.perfStats.fps = currentFps
+        s.perfStats.frameMs = smoothedFrameMs
+        s.perfStats.beginFrame()
 
-        val tracked = stereo || room.active || head.available
-        if (tracked && (stereo || room.active)) {
-            head.read(headM, rotation)
-            poses.add(android.os.SystemClock.elapsedRealtimeNanos() + HeadTracker.AHEAD_NANOS, headM)
+        // LIVE 360° PHONE MOTION TRACKING in BOTH Stereo VR AND Single Screen mode!
+        val useSensor = head.available && (stereo || room.active || prefs.motionLook)
+        if (useSensor) {
+            head.read(sensorHeadM, rotation)
+            if (stereo || room.active) {
+                sensorHeadM.copyInto(headM)
+                poses.add(android.os.SystemClock.elapsedRealtimeNanos() + HeadTracker.AHEAD_NANOS, headM)
+            } else {
+                // Single Screen: combine live 360° phone gyro/sensor motion WITH optional finger drag offset!
+                Matrix.setRotateM(touchOffsetM, 0, lookYaw, 0f, 1f, 0f)
+                Matrix.rotateM(touchOffsetM, 0, lookPitch, 1f, 0f, 0f)
+                Matrix.multiplyMM(headM, 0, touchOffsetM, 0, sensorHeadM, 0)
+            }
+        } else if (!room.active) {
+            Matrix.setRotateM(headM, 0, lookYaw, 0f, 1f, 0f)
+            Matrix.rotateM(headM, 0, lookPitch, 1f, 0f, 0f)
         }
         s.environment.cameraPoses = if (stereo || room.active) poses else null
         if (!room.active) {
@@ -526,15 +576,13 @@ class VrActivity : ComponentActivity(), GLSurfaceView.Renderer, Scene.Host {
         if (stereo) s.setRay(-headM[8], -headM[9], -headM[10], true) else aim(s)
         s.pointWithHand(headM, dt, stereo, touching)
         s.update(dt)
+        // Step 2: Update cached directional shadow map once per frame if camera moved past threshold
+        s.prepareShadows()
         if (stereo) drawStereo(s) else drawMono(s)
         recordDemo(s)
     }
 
     private fun aim(s: Scene) {
-        if (!room.active) {
-            Matrix.setRotateM(headM, 0, lookYaw, 0f, 1f, 0f)
-            Matrix.rotateM(headM, 0, lookPitch, 1f, 0f, 0f)
-        }
         val t = tan(MONO_FOV / 2 * PI / 180).toFloat()
         val x = if (touching) (touchX / width * 2 - 1) * t * width / height else 0f
         val y = if (touching) (1 - touchY / height * 2) * t else 0f
@@ -543,12 +591,77 @@ class VrActivity : ComponentActivity(), GLSurfaceView.Renderer, Scene.Host {
         s.setRay(axis(0), axis(1), axis(2), true)
     }
 
+    private fun ensureHalfResTargets(w: Int, h: Int): Boolean {
+        if (halfFxProgram == null || bilateralProgram == null) return false
+        val rw = w.coerceIn(320, 1920)
+        val rh = h.coerceIn(240, 1080)
+        val hw = (rw / 2).coerceAtLeast(160)
+        val hh = (rh / 2).coerceAtLeast(120)
+        if (monoSceneTarget == null || monoSceneTarget!!.width != rw || monoSceneTarget!!.height != rh) {
+            monoSceneTarget?.release()
+            monoSceneTarget = Target(rw, rh, mipmaps = false, repeat = false, depth = true, depthTexture = true)
+        }
+        if (halfFxTarget == null || halfFxTarget!!.width != hw || halfFxTarget!!.height != hh) {
+            halfFxTarget?.release()
+            halfFxTarget = Target(hw, hh, mipmaps = false, repeat = false, depth = false)
+        }
+        return monoSceneTarget!!.depthTex != 0
+    }
+
+    private fun drawFullQuad() {
+        glBindBuffer(GL_ARRAY_BUFFER, quadVbo)
+        glEnableVertexAttribArray(0)
+        glVertexAttribPointer(0, 2, GL_FLOAT, false, 0, 0)
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4)
+    }
+
     private fun drawMono(s: Scene) {
-        glBindFramebuffer(GL_FRAMEBUFFER, 0)
-        glViewport(0, 0, width, height)
         val t = tan(MONO_FOV / 2 * PI / 180).toFloat()
         val a = t * width / height
-        drawEye(s, -a, -t, a, t, 0f)
+        // Step 4: Half-resolution depth-aware volumetric fog & emissive bloom pass when 3D Games/Coaster/Horror active!
+        if (s.games3D.mode != VrGameMode.NONE && s.perfStats.optHalfResFogBloom && ensureHalfResTargets(width, height)) {
+            val full = monoSceneTarget!!
+            val half = halfFxTarget!!
+            // 1. Render razor-sharp 3D world + depth into full-res target
+            full.bind()
+            drawEye(s, -a, -t, a, t, 0f, drawUi = false)
+            // 2. Render soft volumetric fog + emissive bloom at HALF resolution (W/2 x H/2)
+            half.bind()
+            glDisable(GL_DEPTH_TEST)
+            glDisable(GL_BLEND)
+            val fx = halfFxProgram!!
+            fx.use()
+            Gl.bind(0, full.tex)
+            Gl.bind(1, full.depthTex)
+            glUniform1i(fx["uColor"], 0)
+            glUniform1i(fx["uDepth"], 1)
+            glUniform2f(fx["uInvSize"], 1f / full.width, 1f / full.height)
+            val fog = s.games3D.currentFogColor()
+            glUniform3f(fx["uFogCol"], fog[0], fog[1], fog[2])
+            glUniform1f(fx["uFogStrength"], s.games3D.currentFogStrength())
+            glUniform1f(fx["uBloomStrength"], 0.42f)
+            drawFullQuad()
+            // 3. Depth-aware bilateral upsample & composite onto screen, then draw razor-sharp UI panels on top!
+            glBindFramebuffer(GL_FRAMEBUFFER, 0)
+            glViewport(0, 0, width, height)
+            val comp = bilateralProgram!!
+            comp.use()
+            Gl.bind(0, full.tex)
+            Gl.bind(1, full.depthTex)
+            Gl.bind(2, half.tex)
+            glUniform1i(comp["uSharpColor"], 0)
+            glUniform1i(comp["uSharpDepth"], 1)
+            glUniform1i(comp["uHalfFx"], 2)
+            glUniform2f(comp["uHalfInv"], 1f / half.width, 1f / half.height)
+            glUniform3f(comp["uFogCol"], fog[0], fog[1], fog[2])
+            drawFullQuad()
+            // Overlay crisp VisionOS HUD panels cleanly above post-FX
+            s.drawUiOnly(headM, viewProj)
+        } else {
+            glBindFramebuffer(GL_FRAMEBUFFER, 0)
+            glViewport(0, 0, width, height)
+            drawEye(s, -a, -t, a, t, 0f, drawUi = true)
+        }
     }
 
     private fun drawStereo(s: Scene) {
@@ -559,8 +672,8 @@ class VrActivity : ComponentActivity(), GLSurfaceView.Renderer, Scene.Host {
         val w = target.width / 2
         for (eye in 0..1) {
             glViewport(eye * w, 0, w, target.height)
-            if (eye == 0) drawEye(s, -lens.outer, -lens.vertical, lens.inner, lens.vertical, -half)
-            else drawEye(s, -lens.inner, -lens.vertical, lens.outer, lens.vertical, half)
+            if (eye == 0) drawEye(s, -lens.outer, -lens.vertical, lens.inner, lens.vertical, -half, eyeIndex = 0)
+            else drawEye(s, -lens.inner, -lens.vertical, lens.outer, lens.vertical, half, eyeIndex = 1)
         }
         glBindFramebuffer(GL_FRAMEBUFFER, 0)
         glViewport(0, 0, width, height)
@@ -580,14 +693,21 @@ class VrActivity : ComponentActivity(), GLSurfaceView.Renderer, Scene.Host {
         glDisableVertexAttribArray(1)
     }
 
-    private fun drawEye(s: Scene, l: Float, b: Float, r: Float, t: Float, eyeX: Float) {
+    private fun drawEye(s: Scene, l: Float, b: Float, r: Float, t: Float, eyeX: Float, drawUi: Boolean = true, eyeIndex: Int = 0) {
         tans[0] = l; tans[1] = b; tans[2] = r; tans[3] = t
-        Matrix.frustumM(proj, 0, l * NEAR, r * NEAR, b * NEAR, t * NEAR, NEAR, 60f)
+        Matrix.frustumM(proj, 0, l * NEAR, r * NEAR, b * NEAR, t * NEAR, NEAR, 85f)
         Matrix.transposeM(view4, 0, headM, 0)
-        Matrix.translateM(view4, 0, -room.position[0], -room.position[1], -room.position[2])
+        // Add live 3D camera ride offset (e.g. Roller Coaster cart position along the 3D spline track!)
+        val camOff = s.games3D.cameraOffset
+        Matrix.translateM(
+            view4, 0,
+            -(room.position[0] + camOff[0]),
+            -(room.position[1] + camOff[1]),
+            -(room.position[2] + camOff[2]),
+        )
         view4[12] -= eyeX
         Matrix.multiplyMM(viewProj, 0, proj, 0, view4, 0)
-        s.draw(headM, viewProj, tans)
+        s.draw(headM, viewProj, tans, drawUi, eyeIndex)
     }
 
     private var recorder: DemoRecorder? = null
@@ -644,9 +764,10 @@ class VrActivity : ComponentActivity(), GLSurfaceView.Renderer, Scene.Host {
         if (lensMesh != 0) glDeleteBuffers(1, intArrayOf(lensMesh), 0)
         lensMesh = Gl.buffer(data)
 
-        // Stereo FBO WITH 16-bit depth renderbuffer so 3D VR Games have crisp stereo depth sorting!
-        val eyeW = (width / 2).coerceIn(512, 1280)
-        val eyeH = height.coerceIn(512, 1280)
+        // Stereo FBO WITH 16-bit depth renderbuffer scaled by user QualityTier (Low/Medium/High/Ultra)!
+        val tier = QualityTier.fromIndex(prefs.qualityTier)
+        val eyeW = StereoVideoMath.computeEyeWidth(width, tier)
+        val eyeH = StereoVideoMath.computeEyeHeight(height, tier)
         if (eyes == null || eyes!!.width != eyeW * 2 || eyes!!.height != eyeH) {
             eyes?.release()
             eyes = Target(eyeW * 2, eyeH, mipmaps = false, repeat = false, depth = true)

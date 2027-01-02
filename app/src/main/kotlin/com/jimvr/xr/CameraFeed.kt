@@ -48,11 +48,19 @@ class CameraFeed(
     @Volatile var handsPaused = false
     @Volatile var lastHandLatencyMs = 0
     @Volatile var handDetected = false
+    @Volatile var useFrontCamera = false
+    @Volatile var allowLeftHand = true
+    @Volatile var allowRightHand = true
+    @Volatile var gesturesEnabled = true
+    @Volatile var sensitivity = 1.0f
+    @Volatile var lastGestureLabel = "None"
+    @Volatile var lastHandSide = ""
 
     private val worker = Executors.newSingleThreadExecutor()
     private var provider: ProcessCameraProvider? = null
     private var passthrough = false
     private var hands = false
+    private var boundFront = false
     private var analysis: ImageAnalysis? = null
     private var preview: Preview? = null
 
@@ -87,12 +95,17 @@ class CameraFeed(
     private var handsFailed = false
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
 
-    fun configure(passthrough: Boolean, hands: Boolean) {
-        if (passthrough == this.passthrough && hands == this.hands) return
+    fun configure(passthrough: Boolean, hands: Boolean, frontCamera: Boolean = useFrontCamera) {
+        val wantFront = !passthrough && frontCamera
+        if (passthrough == this.passthrough && hands == this.hands && wantFront == this.boundFront) return
         this.passthrough = passthrough
         this.hands = hands
+        this.useFrontCamera = frontCamera
+        this.boundFront = wantFront
         if (!passthrough && !hands) {
             unbind()
+            lastGestureLabel = "None"
+            lastHandSide = ""
             runCatching { worker.execute { pinch.reset() } }
             return
         }
@@ -298,8 +311,13 @@ class CameraFeed(
                 }
             }
         }
-        runCatching { p.bindToLifecycle(activity, CameraSelector.DEFAULT_BACK_CAMERA, analysis) }
-            .onFailure { Log.e("JIM-VR", "bindBitmap", it) }
+        val selector = if (boundFront) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+        runCatching { p.bindToLifecycle(activity, selector, analysis) }
+            .onFailure {
+                Log.w("JIM-VR", "Preferred camera failed, falling back to back camera", it)
+                runCatching { p.bindToLifecycle(activity, CameraSelector.DEFAULT_BACK_CAMERA, analysis) }
+                    .onFailure { e -> Log.e("JIM-VR", "bindBitmap", e) }
+            }
     }
 
     private fun store(image: ImageProxy) {
@@ -397,18 +415,47 @@ class CameraFeed(
         val world = result.worldLandmarks().firstOrNull()
         if (hand == null || world == null) {
             handDetected = false
+            lastGestureLabel = "None"
+            lastHandSide = ""
+            return pinch.lost()
+        }
+        @Suppress("DEPRECATION")
+        val label = result.handednesses().firstOrNull()?.firstOrNull()?.categoryName() ?: ""
+        if ((label == "Left" && !allowLeftHand) || (label == "Right" && !allowRightHand)) {
+            handDetected = false
+            lastGestureLabel = "Filtered"
             return pinch.lost()
         }
         handDetected = true
+        lastHandSide = label
         fun distance(a: Int, b: Int) = sqrt(
             (world[a].x() - world[b].x()).let { it * it } +
                 (world[a].y() - world[b].y()).let { it * it } +
                 (world[a].z() - world[b].z()).let { it * it },
         )
-        val gap = distance(4, 8) / distance(0, 9).coerceAtLeast(0.01f)
+        val palmScale = distance(0, 9).coerceAtLeast(0.01f)
+        val gap = (distance(4, 8) / palmScale) / sensitivity.coerceIn(0.5f, 1.5f)
+        if (gesturesEnabled) {
+            fun ext(tip: Int, pip: Int) = distance(0, tip) > distance(0, pip) * 1.12f
+            val idxExt = ext(8, 6); val midExt = ext(12, 10); val rngExt = ext(16, 14); val pnkExt = ext(20, 18)
+            val thbExt = distance(4, 17) > palmScale * 0.95f
+            lastGestureLabel = when {
+                gap < 0.36f -> "Pinch"
+                idxExt && midExt && rngExt && pnkExt -> "Open Palm"
+                !idxExt && !midExt && !rngExt && !pnkExt && thbExt -> "Thumbs Up"
+                idxExt && !midExt && !rngExt && !pnkExt -> "Pointing"
+                !idxExt && !midExt && !rngExt && !pnkExt -> "Fist / Grab"
+                else -> "Tracking"
+            }
+        } else {
+            lastGestureLabel = "OFF"
+        }
         lastHand = SystemClock.uptimeMillis()
         val tips = FloatArray(10)
-        for ((i, joint) in TIPS.withIndex()) project(hand[joint].x(), hand[joint].y(), tips, i * 2)
+        for ((i, joint) in TIPS.withIndex()) {
+            val rawX = if (boundFront) 1f - hand[joint].x() else hand[joint].x()
+            project(rawX, hand[joint].y(), tips, i * 2)
+        }
         var real = 0f
         var seen = 0f
         val a = FloatArray(2)
@@ -424,8 +471,6 @@ class CameraFeed(
         project(hand[17].x(), hand[17].y(), b, 0)
         val ax = a[0] - w0[0]; val ay = a[1] - w0[1]; val bx = b[0] - w0[0]; val by = b[1] - w0[1]
         val turn = (ax * by - ay * bx) / (hypot(ax, ay) * hypot(bx, by)).coerceAtLeast(1e-5f)
-        @Suppress("DEPRECATION")
-        val label = result.handednesses().firstOrNull()?.firstOrNull()?.categoryName()
         val palm = when (label) { "Left" -> turn; "Right" -> -turn; else -> 0f }
         pinch.update(tips, gap, real / seen.coerceAtLeast(0.01f), palm)
     }

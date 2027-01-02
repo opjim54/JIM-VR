@@ -29,6 +29,8 @@ class CinemaWindow3D(private val context: Context) : Window3D() {
     @Volatile var positionMs = 0; private set
     @Volatile var mediaLoaded = false; private set
     @Volatile var mediaName = "JIM-VR Luxury Cinema"; private set
+    @Volatile var videoResolutionLabel = "HD"; private set
+    @Volatile var playbackSpeed = 1.0f; private set
 
     override val title: String get() = mediaName
 
@@ -94,9 +96,14 @@ class CinemaWindow3D(private val context: Context) : Window3D() {
                 }
                 setOnVideoSizeChangedListener { _, w, h ->
                     if (w > 0 && h > 0) {
+                        videoResolutionLabel = "${w}×${h}"
+                        // Preserve native source resolution up to 3840x2160 (no forced 720p downscale!)
+                        val maxH = h.coerceIn(360, 2160)
+                        val maxW = w.coerceIn(360, 3840)
+                        st.setDefaultBufferSize(maxW, maxH)
                         val ratio = (w.toFloat() / h).coerceIn(0.6f, 2.35f)
-                        pixelH = 720
-                        pixelW = ((720 * ratio).toInt() / 2) * 2
+                        pixelH = maxH
+                        pixelW = (((maxH * ratio).toInt() / 2) * 2).coerceIn(360, 3840)
                     }
                 }
                 setOnErrorListener { _, what, extra ->
@@ -126,6 +133,20 @@ class CinemaWindow3D(private val context: Context) : Window3D() {
             val target = (p.currentPosition + deltaMs).coerceIn(0, p.duration.coerceAtLeast(0))
             p.seekTo(target)
             positionMs = target
+        }
+    }
+
+    fun setSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        playbackSpeed = clamped
+        val p = player ?: return
+        runCatching {
+            val params = p.playbackParams
+            params.speed = clamped
+            p.playbackParams = params
+            if (!isPlaying) {
+                p.pause()
+            }
         }
     }
 

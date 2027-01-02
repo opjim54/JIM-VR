@@ -54,25 +54,37 @@ class Scene(
         fun keySound(kind: Int)
         fun liveFps(): Int
         fun handLatencyMs(): Int
+        fun sensorModeLabel(): String
+        fun handGestureLabel(): String
+        fun openInChrome(url: String)
         fun exit()
         fun onGl(block: () -> Unit)
     }
 
-    private enum class Sheet { NONE, MORE, PLACES, GAMES, APPS, SETTINGS, LENS, CALC, NOTES, CLOCK, ABOUT, PC }
+    private enum class Sheet { NONE, MORE, PLACES, GAMES, COASTER, HORROR, WEBXR, PERF, APPS, SETTINGS, LENS, CALC, NOTES, CLOCK, ABOUT, PC }
+    private enum class SettingsTab(val labelEn: String, val labelBn: String) {
+        DISPLAY("Display", "ডিসপ্লে"),
+        VR("VR", "ভিআর"),
+        HANDS("Hands", "হাত"),
+        VIDEO("Video", "ভিডিও"),
+        BROWSER("Browser", "ব্রাউজার"),
+        PERF("Perf", "স্পিড"),
+    }
 
     private val quad = Program(Shaders.QUAD_V, Shaders.quadF(false))
     private val quadExternal = Program(Shaders.QUAD_V, Shaders.quadF(true))
     private val unit = Gl.buffer(floatArrayOf(-.5f, -.5f, .5f, -.5f, -.5f, .5f, .5f, .5f))
     val environment = Environment(::drawUnit, context.applicationContext.assets)
     private val text = TextPainter(context)
-    val gameAudio = GameAudio()
-    val games3D = VrGames3D(gameAudio)
+    val gameAudio = GameAudio().also { it.enabled = prefs.keySound }
+    val perfStats = PerfStats()
+    val games3D = VrGames3D(gameAudio, perfStats)
     private val kb = Keyboard(text, ::sendKeyToFocused, ::keyClick, ::toast)
 
     // Core floating 3D glass panels
-    private val dock = Panel(pitch = -18.5f, dist = 1.62f).apply { pop = true; visible = true }
-    private val sheet = Panel(pitch = 4.5f, dist = 1.72f).apply { pop = true }
-    private val cinemaBar = Panel(pitch = -20.5f, dist = 1.62f).apply { pop = true }
+    private val dock = Panel(pitch = -19.5f, dist = 1.72f).apply { pop = true; visible = true }
+    private val sheet = Panel(pitch = 4.0f, dist = 2.02f).apply { pop = true }
+    private val cinemaBar = Panel(pitch = -20.5f, dist = 1.72f).apply { pop = true }
     private val gameHud = Panel(pitch = 20f, dist = 2.05f).apply { pop = true }
     private val recallPill = Panel(pitch = -24f, dist = 1.55f).apply { pop = true }
     private val toast = Panel(pitch = -10f, dist = 1.45f).apply { pop = true }
@@ -84,6 +96,7 @@ class Scene(
 
     // State
     private var activeSheet = Sheet.MORE
+    private var activeSettingsTab = SettingsTab.DISPLAY
     private var dockVisible = true
     private var placesPage = 0
     private var appsPage = 0
@@ -129,6 +142,10 @@ class Scene(
     private var grabDistance = 1.8f
     private var pressYaw = 0f
     private var pressPitch = 0f
+    private var resizeWin: Window3D? = null
+    private var resizeStartSize = 1f
+    private var resizeStartYaw = 0f
+    private var vrVideoWin: Window3D? = null
     private val eye = FloatArray(3)
     private val headNow = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
     private val headInv = FloatArray(16)
@@ -175,6 +192,7 @@ class Scene(
             }
         }
         environment.selectInstant(prefs.environment)
+        syncVisualSettings()
         PcStreamProtocol.parseAddress(prefs.pcAddress)?.let { (h, p) -> pcHost = h; pcPort = p }
         buildDock()
         buildSheet()
@@ -286,12 +304,14 @@ class Scene(
             radius = h / 2f
             color = floatArrayOf(0.05f, 0.07f, 0.12f, 0.45f)
         })
-        // Live clock + FPS & Hand latency telemetry on the left (matching screenshot!)
+        // Live clock + FPS + ms/frame + Download Size telemetry on the left!
         val nowTime = timeFmt.format(Date())
-        val fps = host.liveFps()
-        val handInfo = if (handSeen) "hand ${host.handLatencyMs()} ms" else if (prefs.stereo) "gaze/pinch" else "phone mode"
-        label(dock, nowTime, -0.53f, 0.030f, 0.040f, 700, 9f)
-        label(dock, "$fps fps · $handInfo", -0.53f, -0.042f, 0.023f, 500, 14f, alpha = 0.78f)
+        val fps = perfStats.fps
+        val msStr = String.format(Locale.US, "%.1fms", perfStats.frameMs)
+        val mbStr = String.format(Locale.US, "%.1fMB", perfStats.apkDownloadMb)
+        val statLine = if (prefs.perfHud) "$fps fps · $msStr · $mbStr" else if (handSeen) "$fps fps · hand ${host.handLatencyMs()}ms" else "$fps fps · ${if (prefs.stereo) "VR" else "360°"}"
+        label(dock, nowTime, -0.52f, 0.032f, 0.040f, 700, 9f)
+        label(dock, statLine, -0.52f, -0.040f, 0.022f, 550, 18f, alpha = 0.85f)
 
         // 6 Glossy Colorful Squircle Dock Icons (YouTube, Browser, Cinema, Kopa, Apps, More)
         val items = listOf(
@@ -344,16 +364,21 @@ class Scene(
 
     private fun toggleSheet(target: Sheet) {
         activeSheet = if (activeSheet == target) Sheet.NONE else target
+        dwellBlockedUntil = SystemClock.uptimeMillis() + 1400L
         if (activeSheet != Sheet.NONE) buildSheet()
         syncVisibility()
     }
 
-    private fun buildSheet() = sheet.rebuild {
+    private fun buildSheet(): Unit = sheet.rebuild {
         when (activeSheet) {
             Sheet.NONE -> Unit
             Sheet.MORE -> buildMoreSheet()
             Sheet.PLACES -> buildPlacesSheet()
             Sheet.GAMES -> buildGamesSheet()
+            Sheet.COASTER -> buildCoasterSheet()
+            Sheet.HORROR -> buildHorrorSheet()
+            Sheet.WEBXR -> buildWebXrSheet()
+            Sheet.PERF -> buildPerfSheet()
             Sheet.APPS -> buildAppsSheet()
             Sheet.SETTINGS -> buildSettingsSheet()
             Sheet.LENS -> buildLensSheet()
@@ -365,27 +390,34 @@ class Scene(
         }
     }
 
-    /** Exact VisionOS / Batash floating "More" squircle panel (Screenshots 4 & 5)! */
+    /** Premium VisionOS / Meta Quest floating "More" 3x6 app launcher panel! */
     private fun buildMoreSheet() {
-        val w = 1.48f
-        val h = 0.92f
+        val w = 1.56f
+        val h = 1.04f
         sheet.add(Element(0f, 0f, w, h, Shaders.GLASS).apply {
             radius = 0.095f
-            color = floatArrayOf(0.05f, 0.07f, 0.12f, 0.50f)
+            color = floatArrayOf(0.05f, 0.07f, 0.12f, 0.52f)
         })
-        label(sheet, tr("More", "আরও"), -w * 0.5f + 0.18f, h * 0.5f - 0.082f, 0.052f, 700)
-        circleBtn(sheet, Glyph.CLOSE, w * 0.5f - 0.085f, h * 0.5f - 0.082f, 0.076f) {
+        label(sheet, tr("JIM-VR Hub", "JIM-VR মেনু"), -w * 0.5f + 0.24f, h * 0.5f - 0.075f, 0.048f, 700)
+        circleBtn(sheet, Glyph.CLOSE, w * 0.5f - 0.085f, h * 0.5f - 0.075f, 0.072f) {
             activeSheet = Sheet.NONE; syncVisibility()
         }
 
         val tiles = listOf(
-            Triple(DockIcon.PLACES, tr("Places", "জায়গা")) { activeSheet = Sheet.PLACES; buildSheet(); syncVisibility() },
+            Triple(DockIcon.PLACES, tr("4K Places", "৪কে জায়গা")) { activeSheet = Sheet.PLACES; buildSheet(); syncVisibility() },
             Triple(DockIcon.GAMES_3D, tr("3D Games", "থ্রিডি গেম")) { activeSheet = Sheet.GAMES; buildSheet(); syncVisibility() },
-            Triple(DockIcon.CINEMA, tr("Cinema Hall", "সিনেমা হল")) { enterCinemaHall() },
+            Triple(DockIcon.CINEMA, tr("IMAX Cinema", "সিনেমা হল")) { enterCinemaHall() },
+            Triple(DockIcon.HORROR, tr("VR Horror", "ভিআর হরর")) { activeSheet = Sheet.HORROR; buildSheet(); syncVisibility() },
+            Triple(DockIcon.COASTER, tr("Coaster 3D", "রোলার কোস্টার")) { activeSheet = Sheet.COASTER; buildSheet(); syncVisibility() },
+            Triple(DockIcon.BOWLING, tr("Bowling 3D", "বোলিং থ্রিডি")) { start3DGame(VrGameMode.BOWLING_3D) },
+
+            Triple(DockIcon.WEBXR, tr("WebXR VR", "ওয়েব-এক্সআর")) { activeSheet = Sheet.WEBXR; buildSheet(); syncVisibility() },
+            Triple(DockIcon.PERF, tr("GPU Lab", "পারফরম্যান্স")) { activeSheet = Sheet.PERF; buildSheet(); syncVisibility() },
             Triple(DockIcon.NOTES, tr("Notes", "নোটস")) { activeSheet = Sheet.NOTES; buildSheet(); syncVisibility() },
             Triple(DockIcon.CALCULATOR, tr("Calculator", "ক্যালকুলেটর")) { activeSheet = Sheet.CALC; buildSheet(); syncVisibility() },
             Triple(DockIcon.CLOCK, tr("Clock", "ঘড়ি")) { activeSheet = Sheet.CLOCK; buildSheet(); syncVisibility() },
             Triple(DockIcon.KEYBOARD, tr("Keyboard", "কীবোর্ড")) { toggleKeyboard() },
+
             Triple(DockIcon.RECORD, if (prefs.demo) tr("Stop Rec", "রেকর্ড বন্ধ") else tr("Record", "রেকর্ড")) {
                 prefs.demo = !prefs.demo
                 toast(if (prefs.demo) "Recording to Movies/JIM-VR" else "Recording saved")
@@ -398,28 +430,29 @@ class Scene(
                 buildDock(); buildSheet(); buildRecallPill(); buildWrist()
                 toast(if (prefs.bangla) "বাংলা চালু হয়েছে" else "English active")
             },
+            Triple(DockIcon.APPS, tr("Phone Apps", "ফোন অ্যাপ")) { activeSheet = Sheet.APPS; buildSheet(); syncVisibility() },
             Triple(DockIcon.ABOUT, tr("About", "সম্পর্কে")) { activeSheet = Sheet.ABOUT; buildSheet(); syncVisibility() },
         )
 
         val cols = 6
-        val spacingX = 0.222f
+        val spacingX = 0.232f
         val startX = -spacingX * 2.5f
         tiles.forEachIndexed { idx, (icon, title, action) ->
             val col = idx % cols
             val row = idx / cols
             val x = startX + col * spacingX
-            val y = 0.165f - row * 0.265f
-            squircleTile(sheet, icon, title, x, y, 0.145f, 0.030f, action)
+            val y = 0.27f - row * 0.232f
+            squircleTile(sheet, icon, title, x, y, 0.130f, 0.026f, action)
         }
 
-        // Bottom 4 rounded VisionOS action pills (Recenter, Gather, Settings, Leave)
-        val btnY = -h * 0.5f + 0.095f
-        val btnW = 0.30f
-        val btnH = 0.092f
-        pillBtn(sheet, tr("◎ Recenter", "◎ সেন্টার"), -0.50f, btnY, btnW, btnH) { host.recenter(); toast(tr("View Recentered", "ভিউ সেন্টার হয়েছে")) }
-        pillBtn(sheet, tr("⊞ Tidy Up", "⊞ সাজান"), -0.17f, btnY, btnW, btnH) { gatherAll() }
-        pillBtn(sheet, tr("⚙ Settings", "⚙ সেটিংস"), 0.17f, btnY, btnW, btnH) { activeSheet = Sheet.SETTINGS; buildSheet(); syncVisibility() }
-        pillBtn(sheet, tr("↪ Leave", "↪ প্রস্থান"), 0.50f, btnY, btnW, btnH, floatArrayOf(0.88f, 0.22f, 0.22f, 0.38f)) { host.exit() }
+        // Bottom 4 rounded VisionOS action pills (Recenter, Tidy Up, Settings, Leave)
+        val btnY = -h * 0.5f + 0.082f
+        val btnW = 0.31f
+        val btnH = 0.084f
+        pillBtn(sheet, tr("◎ Recenter", "◎ সেন্টার"), -0.52f, btnY, btnW, btnH) { host.recenter(); toast(tr("View Recentered", "ভিউ সেন্টার হয়েছে")) }
+        pillBtn(sheet, tr("⊞ Tidy Up", "⊞ সাজান"), -0.175f, btnY, btnW, btnH) { gatherAll() }
+        pillBtn(sheet, tr("⚙ Settings", "⚙ সেটিংস"), 0.175f, btnY, btnW, btnH) { activeSheet = Sheet.SETTINGS; buildSheet(); syncVisibility() }
+        pillBtn(sheet, tr("↪ Leave", "↪ প্রস্থান"), 0.52f, btnY, btnW, btnH, floatArrayOf(0.88f, 0.22f, 0.22f, 0.42f)) { host.exit() }
     }
 
     /** Exact floating "Places / Jayga" photo grid panel (Screenshot 2) — instant 360° switch! */
@@ -504,42 +537,204 @@ class Scene(
         }
     }
 
-    /** Real Stereo 3D VR Games Selector (ZERO old 2D games!). */
+    /** Real Stereo 3D PBR VR Games & Rides (6 Full 3D Experiences!). */
     private fun buildGamesSheet() {
-        val w = 1.56f
-        val h = 0.86f
+        val w = 1.66f
+        val h = 0.94f
         sheet.add(Element(0f, 0f, w, h, Shaders.GLASS).apply {
             radius = 0.095f
-            color = floatArrayOf(0.05f, 0.07f, 0.12f, 0.52f)
+            color = floatArrayOf(0.05f, 0.07f, 0.12f, 0.54f)
         })
-        label(sheet, tr("JIM-VR 3D Games (Hand Tracked)", "JIM-VR থ্রিডি গেম (হ্যান্ড ট্র্যাকিং)"), -0.10f, h * 0.5f - 0.08f, 0.044f, 700)
-        circleBtn(sheet, Glyph.CLOSE, w * 0.5f - 0.085f, h * 0.5f - 0.08f, 0.074f) {
+        label(sheet, tr("JIM-VR 3D Games & Rides (PBR + Hand Tracked)", "JIM-VR থ্রিডি গেম ও রোলার কোস্টার"), -0.12f, h * 0.5f - 0.075f, 0.042f, 700)
+        circleBtn(sheet, Glyph.CLOSE, w * 0.5f - 0.085f, h * 0.5f - 0.075f, 0.072f) {
             activeSheet = Sheet.NONE; syncVisibility()
         }
 
         data class GCard(val mode: VrGameMode, val nameEn: String, val nameBn: String, val descEn: String, val best: Int, val color: FloatArray)
         val cards = listOf(
-            GCard(VrGameMode.KOPA_KATANA, "Kopa Katana 3D", "কোপা কাতানা থ্রিডি", "Slice flying 3D cubes with hand Katana", prefs.kopaBest, floatArrayOf(0.96f, 0.42f, 0.14f, 0.42f)),
-            GCard(VrGameMode.SPACE_BLASTER, "Space Blaster 3D", "স্পেস ব্লাস্টার থ্রিডি", "Blast 3D asteroids in Deep Space", prefs.blasterBest, floatArrayOf(0.22f, 0.65f, 0.98f, 0.42f)),
-            GCard(VrGameMode.SKY_FLIGHT, "Sky Ring Flight 3D", "স্কাই রিং ফ্লাইট থ্রিডি", "Fly through golden 3D sky rings", prefs.flightBest, floatArrayOf(0.95f, 0.74f, 0.15f, 0.42f)),
-            GCard(VrGameMode.NEON_ARCHERY, "Neon Archery 3D", "নিয়ন তীরন্দাজি থ্রিডি", "Draw & fire 3D glowing arrows", prefs.archeryBest, floatArrayOf(0.20f, 0.85f, 0.52f, 0.42f)),
+            GCard(VrGameMode.KOPA_KATANA, "Kopa Katana 3D", "কোপা কাতানা", "Neon Dojo Beat-Cubes rush at you!", prefs.kopaBest, floatArrayOf(0.96f, 0.38f, 0.14f, 0.48f)),
+            GCard(VrGameMode.BOWLING_3D, "Cosmic Bowling 3D", "বোলিং থ্রিডি", "Reflective wood lane & 10 real pins!", prefs.bowlingBest, floatArrayOf(0.62f, 0.26f, 0.96f, 0.48f)),
+            GCard(VrGameMode.ROLLER_COASTER, "Coaster VR (8 Worlds)", "রোলার কোস্টার (৮ জগৎ)", "Pick Mountain, Snow, Space & more!", prefs.coasterBest, floatArrayOf(0.08f, 0.72f, 0.92f, 0.48f)),
+            GCard(VrGameMode.SPACE_BLASTER, "Space Blaster 3D", "স্পেস ব্লাস্টার", "Blast 3D metallic asteroids in space", prefs.blasterBest, floatArrayOf(0.22f, 0.52f, 0.98f, 0.46f)),
+            GCard(VrGameMode.SKY_FLIGHT, "Sky Ring Flight 3D", "স্কাই রিং ফ্লাইট", "Fly through golden 3D octagonal rings", prefs.flightBest, floatArrayOf(0.95f, 0.72f, 0.14f, 0.46f)),
+            GCard(VrGameMode.NEON_ARCHERY, "Neon Archery 3D", "নিয়ন তীরন্দাজি", "Draw 3D bow & hit moving bullseyes", prefs.archeryBest, floatArrayOf(0.16f, 0.85f, 0.52f, 0.46f)),
         )
 
         cards.forEachIndexed { i, g ->
-            val col = i % 2
-            val row = i / 2
-            val cx = if (col == 0) -0.37f else 0.37f
-            val cy = 0.11f - row * 0.31f
-            sheet.add(Element(cx, cy, 0.68f, 0.255f, Shaders.SOLID).apply {
-                radius = 0.048f
-                z = 0.005f
-                color = g.color
-                lift = 0.045f
-                onClick = { start3DGame(g.mode) }
+            val col = i % 3
+            val row = i / 3
+            val cx = (-1 + col) * 0.51f
+            val cy = 0.14f - row * 0.34f
+            sheet.add(Element(cx, cy, 0.465f, 0.285f, Shaders.SOLID).apply {
+                radius = 0.044f; z = 0.005f; color = g.color; lift = 0.045f
+                onClick = {
+                    if (g.mode == VrGameMode.ROLLER_COASTER) {
+                        activeSheet = Sheet.COASTER; buildSheet(); syncVisibility()
+                    } else {
+                        start3DGame(g.mode)
+                    }
+                }
             })
-            label(sheet, if (prefs.bangla) g.nameBn else g.nameEn, cx, cy + 0.055f, 0.042f, 700)
-            label(sheet, g.descEn, cx, cy - 0.015f, 0.026f, 500, 24f, alpha = 0.88f)
-            label(sheet, "Best: ${g.best}   •   ▶ PLAY", cx, cy - 0.075f, 0.028f, 700)
+            label(sheet, if (prefs.bangla) g.nameBn else g.nameEn, cx, cy + 0.072f, 0.036f, 700, 14f)
+            label(sheet, g.descEn, cx, cy - 0.005f, 0.024f, 500, 18f, alpha = 0.90f)
+            label(sheet, "Best: ${g.best}  •  ▶ PLAY", cx, cy - 0.082f, 0.026f, 700)
+        }
+    }
+
+    /** 8-World First-Person Roller Coaster VR Selector with Comfort & Speed controls! */
+    private fun buildCoasterSheet() {
+        val w = 1.66f; val h = 0.98f
+        sheet.add(Element(0f, 0f, w, h, Shaders.GLASS).apply {
+            radius = 0.095f; color = floatArrayOf(0.04f, 0.08f, 0.14f, 0.62f)
+        })
+        label(sheet, tr("Roller Coaster VR — 8 Worlds", "রোলার কোস্টার ভিআর — ৮টি জগৎ"), -0.14f, h * 0.5f - 0.072f, 0.044f, 700)
+        circleBtn(sheet, Glyph.CLOSE, w * 0.5f - 0.08f, h * 0.5f - 0.072f, 0.070f) { activeSheet = Sheet.NONE; syncVisibility() }
+
+        CoasterWorld.entries.forEachIndexed { idx, cw ->
+            val col = idx % 4
+            val row = idx / 4
+            val cx = (-1.5f + col) * 0.38f
+            val cy = 0.16f - row * 0.28f
+            val selected = prefs.coasterWorld == cw.index
+            val envIdx = Environment.PHOTO_BASE + Environment.PLACES.indexOfFirst { it.id == cw.envId }.coerceAtLeast(0)
+            if (selected) {
+                sheet.add(Element(cx, cy + 0.02f, 0.352f, 0.205f, Shaders.SOLID).apply {
+                    radius = 0.040f; z = 0.004f; color = floatArrayOf(0.18f, 0.85f, 1.0f, 0.95f)
+                })
+            }
+            sheet.add(Element(cx, cy + 0.02f, 0.335f, 0.19f, Shaders.IMAGE).apply {
+                tex = thumbnails[envIdx]; radius = 0.036f; z = 0.008f; lift = 0.045f
+                onClick = {
+                    gameAudio.play(GameAudio.Sfx.CLICK)
+                    prefs.coasterWorld = cw.index
+                    games3D.coasterWorld = cw
+                    start3DGame(VrGameMode.ROLLER_COASTER)
+                }
+            })
+            label(sheet, if (prefs.bangla) cw.nameBn else cw.nameEn, cx, cy - 0.105f, 0.025f, if (selected) 700 else 550, 14f)
+        }
+
+        val botY = -h * 0.5f + 0.088f
+        val vigCol = if (prefs.coasterComfortVignette) floatArrayOf(0.14f, 0.80f, 0.45f, 0.78f) else floatArrayOf(1f, 1f, 1f, 0.18f)
+        pillBtn(sheet, tr("Comfort: ${if (prefs.coasterComfortVignette) "ON" else "OFF"}", "কমফোর্ট: ${if (prefs.coasterComfortVignette) "ON" else "OFF"}"), -0.46f, botY, 0.34f, 0.078f, vigCol) {
+            prefs.coasterComfortVignette = !prefs.coasterComfortVignette; syncVisualSettings(); buildSheet()
+        }
+        pillBtn(sheet, tr("Speed: ${prefs.coasterSpeedScale}%", "গতি: ${prefs.coasterSpeedScale}%"), 0f, botY, 0.30f, 0.078f) {
+            prefs.coasterSpeedScale = when (prefs.coasterSpeedScale) { 60 -> 80; 80 -> 100; 100 -> 120; 120 -> 140; else -> 60 }
+            syncVisualSettings(); buildSheet()
+        }
+        pillBtn(sheet, tr("▶ Ride Now", "▶ চড়ুন"), 0.46f, botY, 0.34f, 0.078f, floatArrayOf(0.08f, 0.72f, 0.94f, 0.82f)) {
+            games3D.coasterWorld = CoasterWorld.fromIndex(prefs.coasterWorld)
+            start3DGame(VrGameMode.ROLLER_COASTER)
+        }
+    }
+
+    /** Dedicated VR Horror Section (3 Terrifying 4K 360° + 3D Flashlight & Shadow Entity Experiences!). */
+    private fun buildHorrorSheet() {
+        val w = 1.56f; val h = 0.82f
+        sheet.add(Element(0f, 0f, w, h, Shaders.GLASS).apply {
+            radius = 0.095f; color = floatArrayOf(0.12f, 0.03f, 0.04f, 0.64f)
+        })
+        label(sheet, tr("VR Horror Experiences (360° Flashlight)", "ভিআর হরর জোন (৩৬০° ফ্ল্যাশলাইট)"), -0.10f, h * 0.5f - 0.08f, 0.044f, 700)
+        circleBtn(sheet, Glyph.CLOSE, w * 0.5f - 0.085f, h * 0.5f - 0.08f, 0.072f) { activeSheet = Sheet.NONE; syncVisibility() }
+
+        val items = listOf(
+            Triple(VrGameMode.HORROR_ASYLUM, tr("Haunted Asylum", "ভৌতিক হাসপাতাল"), Environment.HORROR_ASYLUM_KIND),
+            Triple(VrGameMode.HORROR_MANSION, tr("Haunted Mansion", "ভৌতিক প্রাসাদ"), Environment.HORROR_MANSION_KIND),
+            Triple(VrGameMode.HORROR_FOREST, tr("Cursed Forest", "অভিশপ্ত বন"), Environment.HORROR_FOREST_KIND),
+        )
+        items.forEachIndexed { idx, (mode, title, kind) ->
+            val cx = (-1 + idx) * 0.48f
+            val cy = 0.02f
+            sheet.add(Element(cx, cy + 0.04f, 0.42f, 0.30f, Shaders.IMAGE).apply {
+                tex = thumbnails[kind]; radius = 0.040f; z = 0.008f; lift = 0.05f
+                onClick = { start3DGame(mode) }
+            })
+            label(sheet, title, cx, cy - 0.16f, 0.034f, 700)
+            pillBtn(sheet, tr("▶ Enter Horror", "▶ প্রবেশ করুন"), cx, cy - 0.255f, 0.34f, 0.074f, floatArrayOf(0.86f, 0.14f, 0.16f, 0.72f)) {
+                start3DGame(mode)
+            }
+        }
+    }
+
+    /** WebXR & Immersive 360°/180° VR Video Portal Hub with honest WebXR status & Chrome native handoff! */
+    private fun buildWebXrSheet() {
+        val w = 1.62f; val h = 0.96f
+        sheet.add(Element(0f, 0f, w, h, Shaders.GLASS).apply {
+            radius = 0.095f; color = floatArrayOf(0.04f, 0.08f, 0.14f, 0.62f)
+        })
+        label(sheet, tr("WebXR & 360°/180° VR Browser", "ওয়েব-এক্সআর ও ৩৬০°/১৮০° ব্রাউজার"), -0.14f, h * 0.5f - 0.072f, 0.042f, 700)
+        circleBtn(sheet, Glyph.CLOSE, w * 0.5f - 0.085f, h * 0.5f - 0.072f, 0.070f) { activeSheet = Sheet.NONE; syncVisibility() }
+
+        val webWin = windows.filterIsInstance<WebWindow3D>().firstOrNull { !it.closed }
+        val statusText = webWin?.xrStatus?.summaryBadge()
+            ?: "WebView: No Native OpenXR  •  Use Chrome button for native immersive-vr"
+        label(sheet, statusText, 0f, 0.30f, 0.025f, 600, 52f, alpha = 0.92f)
+
+        val portals = listOf(
+            Triple("WebXR Index", "https://immersive-web.github.io/webxr-samples/", floatArrayOf(0.14f, 0.78f, 0.62f, 0.62f)),
+            Triple("Immersive VR Sample", "https://immersive-web.github.io/webxr-samples/immersive-vr-session.html", floatArrayOf(0.12f, 0.64f, 0.95f, 0.62f)),
+            Triple("360° Stereo Photos", "https://immersive-web.github.io/webxr-samples/360-photos.html", floatArrayOf(0.62f, 0.32f, 0.95f, 0.60f)),
+            Triple("Stereo Video Sample", "https://immersive-web.github.io/webxr-samples/stereo-video.html", floatArrayOf(0.92f, 0.54f, 0.16f, 0.60f)),
+            Triple("Hand Tracking Sample", "https://immersive-web.github.io/webxr-samples/immersive-hands.html", floatArrayOf(0.16f, 0.80f, 0.44f, 0.58f)),
+            Triple("YouTube 360° VR", "https://m.youtube.com/results?search_query=4k+360+vr+video", floatArrayOf(0.92f, 0.18f, 0.20f, 0.62f)),
+        )
+        portals.forEachIndexed { idx, (name, url, col) ->
+            val colIdx = idx % 3
+            val rowIdx = idx / 3
+            val cx = (-1 + colIdx) * 0.49f
+            val cy = 0.12f - rowIdx * 0.19f
+            pillBtn(sheet, name, cx, cy, 0.45f, 0.135f, col) { openWebApp(url, name) }
+        }
+
+        val botY = -0.26f
+        pillBtn(sheet, tr("Open Active in Chrome (WebXR)", "Chrome-এ খুলুন (Native WebXR)"), -0.34f, botY, 0.64f, 0.090f, floatArrayOf(0.12f, 0.56f, 0.96f, 0.78f)) {
+            val targetUrl = webWin?.currentUrl ?: prefs.browserHomeUrl
+            host.openInChrome(targetUrl)
+            toast("Opening in Chrome for native WebXR")
+        }
+        pillBtn(sheet, tr("YouTube VR180", "YouTube VR180"), 0.36f, botY, 0.44f, 0.090f, floatArrayOf(0.88f, 0.22f, 0.24f, 0.68f)) {
+            openWebApp("https://m.youtube.com/results?search_query=vr180+4k+video", "YouTube VR180")
+        }
+        label(sheet, tr("Tip: Tap '360°' on any window toolbar to wrap live video around you (Mono / SBS / TB)!", "টিপস: যেকোনো ভিডিও উইন্ডোর '360°' বাটনে চাপলে ভিডিওর ভেতরে চলে যাবেন (Mono / SBS / TB)!"), 0f, -0.39f, 0.024f, 550, 56f, alpha = 0.88f)
+    }
+
+    /** Live 10-Stage GPU Optimization & Real-Time Performance Benchmark Lab! */
+    private fun buildPerfSheet() {
+        val w = 1.60f; val h = 0.96f
+        sheet.add(Element(0f, 0f, w, h, Shaders.GLASS).apply {
+            radius = 0.095f; color = floatArrayOf(0.03f, 0.09f, 0.08f, 0.62f)
+        })
+        label(sheet, "JIM-VR 10-Stage 3D Engine & Live Benchmark", -0.10f, h * 0.5f - 0.072f, 0.040f, 700)
+        circleBtn(sheet, Glyph.CLOSE, w * 0.5f - 0.08f, h * 0.5f - 0.072f, 0.068f) { activeSheet = Sheet.NONE; syncVisibility() }
+
+        val p = perfStats
+        val fpsLine = String.format(Locale.US, "FPS: %d   |   Frame: %.2f ms   |   Download Size: %.2f MB", p.fps, p.frameMs, p.apkDownloadMb)
+        val dcLine = "Draw Calls: ${p.drawCalls}  |  GPU Instanced: ${p.instancedCalls} (${p.totalInstances} objs)  |  Culled: ${p.culledCount}"
+        val meshLine = "Step 6 Corners: ${p.totalRawVertices} -> ${p.totalIndexedVertices}   |   Step 8+9 Mesh: ${p.totalRawMeshBytes / 1024}KB -> ${p.totalCompressedBytes / 1024}KB (${p.totalMeshDecodeUs}us)"
+        val lodLine = "Step 3 LOD0/1/2: ${p.lod0Draws}/${p.lod1Draws}/${p.lod2Draws}  |  Step 2 Shadow Cache Hits: ${p.shadowCacheHits} (Rebakes: ${p.shadowCacheRebakes})"
+
+        label(sheet, fpsLine, 0f, 0.28f, 0.034f, 700, 44f)
+        label(sheet, dcLine, 0f, 0.19f, 0.027f, 600, 48f, alpha = 0.90f)
+        label(sheet, meshLine, 0f, 0.11f, 0.025f, 550, 52f, alpha = 0.88f)
+        label(sheet, lodLine, 0f, 0.03f, 0.025f, 550, 52f, alpha = 0.88f)
+        label(sheet, "Shaders: Noise · NormalMap · Roughness · AO · SoftShadow · SSS · PlanarRefl · Caustics · Fresnel · VolFog · Bloom · ACES", 0f, -0.05f, 0.022f, 500, 62f, alpha = 0.85f)
+
+        // Interactive live toggle switches for Steps 1-5 so user can test FPS before/after live!
+        val toggles = listOf(
+            Triple("1. Instancing", p.optInstancing) { p.optInstancing = !p.optInstancing },
+            Triple("2. ShadowCache", p.optShadowCache) { p.optShadowCache = !p.optShadowCache },
+            Triple("3. 3-Tier LOD", p.optLod) { p.optLod = !p.optLod },
+            Triple("4. HalfRes Fog", p.optHalfResFogBloom) { p.optHalfResFogBloom = !p.optHalfResFogBloom },
+            Triple("5. FrustumCull", p.optFrustumCull) { p.optFrustumCull = !p.optFrustumCull },
+            Triple("HUD Telemetry", prefs.perfHud) { prefs.perfHud = !prefs.perfHud; buildDock() },
+        )
+        toggles.forEachIndexed { idx, (name, on, flip) ->
+            val col = idx % 3; val row = idx / 3
+            val bx = (-1 + col) * 0.50f
+            val by = -0.18f - row * 0.145f
+            val bg = if (on) floatArrayOf(0.10f, 0.78f, 0.48f, 0.72f) else floatArrayOf(0.55f, 0.18f, 0.22f, 0.52f)
+            pillBtn(sheet, "$name: ${if (on) "ON" else "OFF"}", bx, by, 0.46f, 0.098f, bg) { flip(); buildSheet() }
         }
     }
 
@@ -595,34 +790,161 @@ class Scene(
         pillBtn(sheet, "▶", 0.28f, navY, 0.18f, 0.072f) { appsPage = (appsPage + 1) % pages; buildSheet() }
     }
 
-    private fun buildSettingsSheet() {
-        val w = 1.44f
-        val h = 0.96f
-        sheet.add(Element(0f, 0f, w, h, Shaders.GLASS).apply {
-            radius = 0.095f; color = floatArrayOf(0.05f, 0.07f, 0.12f, 0.54f)
-        })
-        label(sheet, tr("JIM-VR Settings", "JIM-VR সেটিংস"), -0.18f, h * 0.5f - 0.078f, 0.048f, 700)
-        circleBtn(sheet, Glyph.CLOSE, w * 0.5f - 0.08f, h * 0.5f - 0.078f, 0.072f) { activeSheet = Sheet.NONE; syncVisibility() }
+    fun syncVisualSettings() {
+        val profile = PerfProfile.fromIndex(prefs.perfProfile)
+        perfStats.optHalfResFogBloom = profile.allowHalfResFx
+        environment.brightness = prefs.brightness / 100f
+        environment.sharpness = prefs.sharpness / 100f
+        environment.videoStereoMode = prefs.videoStereoMode
+        environment.videoZoom = prefs.videoZoom / 100f
+        environment.comfortVignette = if (prefs.coasterComfortVignette) 1f else 0f
+        games3D.coasterWorld = CoasterWorld.fromIndex(prefs.coasterWorld)
+        games3D.coasterSpeedScale = prefs.coasterSpeedScale / 100f
+        cinemaWin?.setSpeed(prefs.videoSpeed / 100f)
+    }
 
-        var y = 0.26f
+    /** Organized 6-Tab Premium Settings Panel (Display, VR, Hands, Video, Browser, Performance). */
+    private fun buildSettingsSheet() {
+        val w = 1.62f
+        val h = 1.04f
+        sheet.add(Element(0f, 0f, w, h, Shaders.GLASS).apply {
+            radius = 0.095f; color = floatArrayOf(0.05f, 0.07f, 0.12f, 0.58f)
+        })
+        label(sheet, tr("JIM-VR Settings", "JIM-VR সেটিংস"), -0.50f, h * 0.5f - 0.070f, 0.044f, 700, align = -1f)
+        circleBtn(sheet, Glyph.CLOSE, w * 0.5f - 0.08f, h * 0.5f - 0.070f, 0.070f) { activeSheet = Sheet.NONE; syncVisibility() }
+
+        // 6 Category Tabs Row
+        val tabY = h * 0.5f - 0.165f
+        val tabW = 0.235f
+        SettingsTab.entries.forEachIndexed { idx, tab ->
+            val tx = (-2.5f + idx) * (tabW + 0.015f)
+            val isAct = tab == activeSettingsTab
+            val col = if (isAct) floatArrayOf(0.16f, 0.62f, 0.98f, 0.88f) else floatArrayOf(1f, 1f, 1f, 0.12f)
+            pillBtn(sheet, tr(tab.labelEn, tab.labelBn), tx, tabY, tabW, 0.068f, col) {
+                activeSettingsTab = tab; buildSheet()
+            }
+        }
+
+        var y = 0.20f
         fun toggleRow(title: String, value: Boolean, onFlip: (Boolean) -> Unit) {
-            label(sheet, title, -0.58f, y, 0.034f, 550, 18f, align = -1f)
+            label(sheet, title, -0.66f, y, 0.031f, 550, 24f, align = -1f)
             val col = if (value) floatArrayOf(0.14f, 0.80f, 0.45f, 0.85f) else floatArrayOf(1f, 1f, 1f, 0.18f)
-            pillBtn(sheet, if (value) "ON" else "OFF", 0.44f, y, 0.20f, 0.072f, col) {
+            pillBtn(sheet, if (value) "ON" else "OFF", 0.50f, y, 0.20f, 0.066f, col) {
                 onFlip(!value)
+                syncVisualSettings()
                 host.settingsChanged()
                 buildSheet()
             }
-            y -= 0.115f
+            y -= 0.105f
         }
 
-        toggleRow(tr("Stereo VR Headset Mode (SBS)", "স্টেরিও ভিআর বক্স মোড (SBS)"), prefs.stereo) { prefs.stereo = it }
-        toggleRow(tr("Hand Tracking (Katana & Pinch)", "হ্যান্ড ট্র্যাকিং (কাতানা ও পিন্চ)"), prefs.hands) { prefs.hands = it }
-        toggleRow(tr("Gaze Dwell Click", "তাকিয়ে ক্লিক (গেজ)"), prefs.dwell) { prefs.dwell = it }
-        toggleRow(tr("Open-Palm Wrist Menu", "হাতের তালু মেনু"), prefs.wristMenu) { prefs.wristMenu = it }
-        toggleRow(tr("Sound Effects & Clicks", "সাউন্ড এফেক্ট"), prefs.keySound) { prefs.keySound = it; gameAudio.enabled = it }
-        toggleRow(tr("Language: বাংলা", "ভাষা: বাংলা"), prefs.bangla) {
-            prefs.bangla = it; buildDock(); buildRecallPill(); buildWrist()
+        fun cycleRow(title: String, valueText: String, onNext: () -> Unit) {
+            label(sheet, title, -0.66f, y, 0.031f, 550, 24f, align = -1f)
+            pillBtn(sheet, valueText, 0.44f, y, 0.34f, 0.066f, floatArrayOf(0.20f, 0.52f, 0.88f, 0.58f)) {
+                onNext()
+                syncVisualSettings()
+                host.settingsChanged()
+                buildSheet()
+            }
+            y -= 0.105f
+        }
+
+        when (activeSettingsTab) {
+            SettingsTab.DISPLAY -> {
+                val tier = QualityTier.fromIndex(prefs.qualityTier)
+                cycleRow(tr("Graphics Quality", "গ্রাফিক্স কোয়ালিটি"), tr(tier.labelEn, tier.labelBn)) {
+                    prefs.qualityTier = (prefs.qualityTier + 1) % 4
+                }
+                cycleRow(tr("Adaptive Sharpness (CAS)", "শার্পনেস (CAS)"), "${prefs.sharpness}%") {
+                    prefs.sharpness = when (prefs.sharpness) { 0 -> 25; 25 -> 45; 45 -> 65; 65 -> 85; 85 -> 100; else -> 0 }
+                }
+                cycleRow(tr("Display Brightness", "ব্রাইটনেস"), "${prefs.brightness}%") {
+                    prefs.brightness = when (prefs.brightness) { 70 -> 85; 85 -> 100; 100 -> 115; 115 -> 130; else -> 70 }
+                }
+                cycleRow("IPD (Eye Separation)", "${prefs.ipdMm} mm") {
+                    prefs.ipdMm = if (prefs.ipdMm >= 72) 56 else prefs.ipdMm + 2
+                }
+                cycleRow("Lens Distance (FOV)", "${prefs.lensMm} mm") {
+                    prefs.lensMm = if (prefs.lensMm >= 56) 36 else prefs.lensMm + 4
+                }
+            }
+            SettingsTab.VR -> {
+                toggleRow(tr("Stereo VR Headset Mode (SBS)", "স্টেরিও ভিআর বক্স মোড (SBS)"), prefs.stereo) { prefs.stereo = it }
+                toggleRow(tr("360° Phone Motion Tracking", "৩৬০° ফোন মোশন ট্র্যাকিং"), prefs.motionLook) { prefs.motionLook = it }
+                toggleRow(tr("Gaze Dwell Click (Hands-Free)", "তাকিয়ে ক্লিক (গেজ)"), prefs.dwell) { prefs.dwell = it }
+                toggleRow(tr("Coaster Comfort Vignette", "কোস্টার কমফোর্ট ভিগনেট"), prefs.coasterComfortVignette) { prefs.coasterComfortVignette = it }
+                toggleRow(tr("Language: বাংলা", "ভাষা: বাংলা"), prefs.bangla) {
+                    prefs.bangla = it; buildDock(); buildRecallPill(); buildWrist()
+                }
+                label(sheet, "Sensor: ${host.sensorModeLabel()}", 0f, -0.34f, 0.025f, 600, 46f, alpha = 0.85f)
+            }
+            SettingsTab.HANDS -> {
+                toggleRow(tr("Show Hands / Tracking", "হ্যান্ড ট্র্যাকিং চালু"), prefs.hands) { prefs.hands = it }
+                toggleRow(tr("Left Hand", "বাম হাত"), prefs.handLeft) { prefs.handLeft = it }
+                toggleRow(tr("Right Hand", "ডান হাত"), prefs.handRight) { prefs.handRight = it }
+                toggleRow(tr("Gesture Recognition", "জেসচার রিকগনিশন"), prefs.handGestures) { prefs.handGestures = it }
+                cycleRow(tr("Camera: Front / Rear", "ক্যামেরা (ফ্রন্ট/রিয়ার)"), if (prefs.handFrontCamera) "Front 8MP" else "Rear Cam") {
+                    prefs.handFrontCamera = !prefs.handFrontCamera
+                }
+                cycleRow(tr("Tracking Sensitivity", "সেনসিটিভিটি"), "${prefs.handSensitivity}%") {
+                    prefs.handSensitivity = when (prefs.handSensitivity) { 70 -> 100; 100 -> 125; 125 -> 150; else -> 70 }
+                }
+                label(sheet, "Live Gesture: ${host.handGestureLabel()} · Note: Camera tracking < IR depth", 0f, -0.44f, 0.022f, 550, 52f, alpha = 0.85f)
+            }
+            SettingsTab.VIDEO -> {
+                cycleRow(tr("Projection Mode", "প্রজেকশন মোড"), StereoVideoMath.projLabel(prefs.videoProjMode)) {
+                    prefs.videoProjMode = (prefs.videoProjMode + 1) % 3
+                }
+                cycleRow(tr("Stereo Format (Mono/SBS/TB)", "স্টেরিও ফরম্যাট"), StereoVideoMath.stereoLabel(prefs.videoStereoMode)) {
+                    prefs.videoStereoMode = (prefs.videoStereoMode + 1) % 3
+                }
+                cycleRow(tr("Video Zoom", "ভিডিও জুম"), "${prefs.videoZoom}%") {
+                    prefs.videoZoom = when (prefs.videoZoom) { 80 -> 100; 100 -> 120; 120 -> 140; else -> 80 }
+                }
+                cycleRow(tr("Playback Speed", "প্লেব্যাক স্পিড"), "${String.format(Locale.US, "%.2fx", prefs.videoSpeed / 100f)}") {
+                    prefs.videoSpeed = when (prefs.videoSpeed) { 50 -> 75; 75 -> 100; 100 -> 125; 125 -> 150; 150 -> 200; else -> 50 }
+                }
+                cycleRow(tr("Brightness", "ব্রাইটনেস"), "${prefs.brightness}%") {
+                    prefs.brightness = when (prefs.brightness) { 70 -> 85; 85 -> 100; 100 -> 115; 115 -> 130; else -> 70 }
+                }
+            }
+            SettingsTab.BROWSER -> {
+                val webWin = windows.filterIsInstance<WebWindow3D>().firstOrNull { !it.closed }
+                toggleRow(tr("JavaScript Enabled", "জাভাস্ক্রিপ্ট চালু"), prefs.browserJsEnabled) {
+                    prefs.browserJsEnabled = it
+                    webWin?.setJavaScriptEnabled(it)
+                }
+                cycleRow("WebXR Hub", tr("Open Samples", "নমুনা খুলুন")) {
+                    activeSheet = Sheet.WEBXR
+                }
+                cycleRow(tr("Clear Cookies & Cache", "কুকি ও ক্যাশ মুছুন"), tr("Clear Now", "মুছুন")) {
+                    webWin?.clearData()
+                    prefs.browserHistory = ""
+                    toast(tr("Browser data cleared", "ব্রাউজার ডেটা মুছে ফেলা হয়েছে"))
+                }
+                cycleRow(tr("Native WebXR Handoff", "Chrome-এ খুলুন"), "Chrome") {
+                    host.openInChrome(webWin?.currentUrl ?: prefs.browserHomeUrl)
+                }
+                label(sheet, webWin?.xrStatus?.summaryBadge() ?: "WebView lacks native OpenXR; Chrome handoff available", 0f, -0.32f, 0.024f, 600, 50f, alpha = 0.88f)
+            }
+            SettingsTab.PERF -> {
+                val prof = PerfProfile.fromIndex(prefs.perfProfile)
+                cycleRow(tr("Performance Profile", "পারফরম্যান্স প্রোফাইল"), tr(prof.labelEn, prof.labelBn)) {
+                    prefs.perfProfile = (prefs.perfProfile + 1) % 4
+                    val nextProf = PerfProfile.fromIndex(prefs.perfProfile)
+                    prefs.qualityTier = nextProf.suggestedTier.index
+                }
+                toggleRow(tr("FPS & Frame Telemetry HUD", "FPS ও পারফরম্যান্স HUD"), prefs.perfHud) {
+                    prefs.perfHud = it; buildDock()
+                }
+                toggleRow(tr("Half-Res Fog & Bloom FX", "হাফ-রেস ফগ ও ব্লুম"), perfStats.optHalfResFogBloom) {
+                    perfStats.optHalfResFogBloom = it
+                }
+                toggleRow(tr("Sound Effects & Clicks", "সাউন্ড এফেক্ট"), prefs.keySound) {
+                    prefs.keySound = it; gameAudio.enabled = it
+                }
+                label(sheet, "Live: ${perfStats.fps} FPS · ${String.format(Locale.US, "%.1f", perfStats.frameMs)} ms · Thermal: ${thermal.level}", 0f, -0.32f, 0.026f, 650, 48f, alpha = 0.90f)
+            }
         }
     }
 
@@ -757,12 +1079,12 @@ class Scene(
         sheet.add(Element(0f, 0f, w, h, Shaders.GLASS).apply {
             radius = 0.085f; color = floatArrayOf(0.05f, 0.07f, 0.12f, 0.56f)
         })
-        label(sheet, "JIM-VR v3.0 — Spatial XR", -0.15f, h * 0.5f - 0.075f, 0.048f, 700)
+        label(sheet, "JIM-VR v4.0 — 4K Spatial XR OS", -0.15f, h * 0.5f - 0.075f, 0.048f, 700)
         circleBtn(sheet, Glyph.CLOSE, w * 0.5f - 0.075f, h * 0.5f - 0.075f, 0.068f) { activeSheet = Sheet.NONE; syncVisibility() }
-        label(sheet, "26 Photorealistic Animated 360° Worlds • Animated Luxury Cinema Hall", 0f, 0.12f, 0.030f, 550)
-        label(sheet, "Real 3D Hand-Tracked Katana & VR Games • Zero-Shizuku YouTube & Browser", 0f, 0.03f, 0.030f, 550)
-        label(sheet, "Open-source spatial core based on Loomis VR (GPL-3.0) + CC0 Poly Haven HDRIs", 0f, -0.07f, 0.027f, 500, alpha = 0.80f)
-        label(sheet, "English & বাংলা • Stereo VR Box & Single-Screen Phone Mode", 0f, -0.16f, 0.028f, 600)
+        label(sheet, "31 4K Photorealistic 360° Worlds • IMAX Cinema with Real Audience • 3 VR Horror Rooms", 0f, 0.12f, 0.028f, 550)
+        label(sheet, "10-Stage GPU 3D Engine (Instancing, LOD, Shadow Cache, Bloom, ACES) • Bowling, Coaster & Katana", 0f, 0.03f, 0.026f, 550)
+        label(sheet, "Open-source spatial core based on Loomis VR (GPL-3.0) + 4K CC0 Poly Haven HDRIs", 0f, -0.07f, 0.026f, 500, alpha = 0.80f)
+        label(sheet, "360° Live Motion Tracking • 360°/180° VR Video Immersion • English & বাংলা", 0f, -0.16f, 0.027f, 600)
     }
 
     // =====================================================================
@@ -817,46 +1139,94 @@ class Scene(
     }
 
     private fun buildCinemaBar(): Unit = cinemaBar.rebuild {
-        val w = 1.52f; val h = 0.24f
+        val w = 1.84f; val h = 0.26f
         cinemaBar.add(Element(0f, 0f, w, h, Shaders.GLASS).apply {
-            radius = 0.06f; color = floatArrayOf(0.05f, 0.07f, 0.12f, 0.58f)
+            radius = 0.062f; color = floatArrayOf(0.05f, 0.07f, 0.12f, 0.64f)
         })
         val cw = cinemaWin
+        val vrLabel = when (environment.videoSphereMode) { 1 -> "360°"; 2 -> "180°"; else -> "Flat" }
+        val stLabel = StereoVideoMath.stereoLabel(prefs.videoStereoMode)
+        val spdLabel = String.format(Locale.US, "%.2gx", prefs.videoSpeed / 100f)
         val timeText = if (cw != null && cw.mediaLoaded) {
-            "${fmtSec(cw.positionMs / 1000)} / ${fmtSec(cw.durationMs / 1000)}"
+            "${fmtSec(cw.positionMs / 1000)} / ${fmtSec(cw.durationMs / 1000)}  ·  ${cw.videoResolutionLabel}  ·  $stLabel  ·  $spdLabel"
         } else {
-            tr("Pick a movie or open YouTube in Theater", "মুভি বাছুন বা সিনেমা হলে ইউটিউব দেখুন")
+            tr("Play Device Video (360°/180°/SBS/TB), YouTube, or Browser inside IMAX Cinema", "ফোনের ভিডিও (360°/180°/SBS/TB), ইউটিউব বা ব্রাউজার সিনেমা হলে দেখুন")
         }
-        label(cinemaBar, timeText, 0f, 0.065f, 0.028f, 600, 26f)
+        label(cinemaBar, timeText, 0f, 0.072f, 0.025f, 600, 42f)
 
-        val by = -0.028f
-        circleBtn(cinemaBar, Glyph.VOLUME_DOWN, -0.60f, by, 0.080f) { toast("Vol ${host.volume(-1)}") }
-        circleBtn(cinemaBar, Glyph.VOLUME_UP, -0.49f, by, 0.080f) { toast("Vol ${host.volume(+1)}") }
-        pillBtn(cinemaBar, "-10", -0.35f, by, 0.13f, 0.078f) { cinemaWin?.seekDeltaMs(-10_000) }
-        circleBtn(cinemaBar, if (cw?.isPlaying == true) Glyph.PAUSE else Glyph.PLAY, -0.19f, by, 0.095f, 0.28f) {
+        val by = -0.032f
+        circleBtn(cinemaBar, Glyph.VOLUME_DOWN, -0.82f, by, 0.072f) { toast("Vol ${host.volume(-1)}") }
+        circleBtn(cinemaBar, Glyph.VOLUME_UP, -0.73f, by, 0.072f) { toast("Vol ${host.volume(+1)}") }
+        pillBtn(cinemaBar, "-10", -0.61f, by, 0.10f, 0.072f) { cinemaWin?.seekDeltaMs(-10_000) }
+        circleBtn(cinemaBar, if (cw?.isPlaying == true) Glyph.PAUSE else Glyph.PLAY, -0.49f, by, 0.086f, 0.28f) {
             if (cw?.mediaLoaded == true) { cw.togglePlayPause(); buildCinemaBar() }
             else host.pickCinemaVideo()
         }
-        pillBtn(cinemaBar, "+10", -0.03f, by, 0.13f, 0.078f) { cinemaWin?.seekDeltaMs(+10_000) }
-        pillBtn(cinemaBar, tr("Pick Video", "ভিডিও বাছুন"), 0.18f, by, 0.22f, 0.078f, floatArrayOf(0.95f, 0.62f, 0.10f, 0.68f)) {
+        pillBtn(cinemaBar, "+10", -0.37f, by, 0.10f, 0.072f) { cinemaWin?.seekDeltaMs(+10_000) }
+        pillBtn(cinemaBar, tr("Device", "ভিডিও"), -0.20f, by, 0.16f, 0.072f, floatArrayOf(0.95f, 0.62f, 0.10f, 0.72f)) {
             host.pickCinemaVideo()
         }
-        pillBtn(cinemaBar, "YouTube", 0.41f, by, 0.19f, 0.078f, floatArrayOf(0.92f, 0.18f, 0.18f, 0.58f)) {
-            if (cinemaWin != null && cinemaWin?.mediaLoaded == false) {
-                cinemaWin?.let { close(it) }
-                cinemaWin = null
-            }
+        pillBtn(cinemaBar, "YouTube", -0.02f, by, 0.16f, 0.072f, floatArrayOf(0.92f, 0.18f, 0.18f, 0.68f)) {
+            if (cinemaWin != null && cinemaWin?.mediaLoaded == false) { cinemaWin?.let { close(it) }; cinemaWin = null }
             openWebApp("https://m.youtube.com", "YouTube Cinema")
         }
-        circleBtn(cinemaBar, Glyph.IMMERSE, 0.56f, by, 0.076f) {
+        pillBtn(cinemaBar, stLabel, 0.16f, by, 0.14f, 0.072f, floatArrayOf(0.45f, 0.32f, 0.92f, 0.72f)) {
+            prefs.videoStereoMode = (prefs.videoStereoMode + 1) % 3
+            syncVisualSettings()
+            toast("Stereo: ${StereoVideoMath.stereoLabel(prefs.videoStereoMode)}")
+            buildCinemaBar()
+        }
+        pillBtn(cinemaBar, spdLabel, 0.31f, by, 0.12f, 0.072f) {
+            prefs.videoSpeed = when (prefs.videoSpeed) { 50 -> 75; 75 -> 100; 100 -> 125; 125 -> 150; 150 -> 200; else -> 50 }
+            syncVisualSettings()
+            buildCinemaBar()
+        }
+        val vrCol = if (environment.videoSphereMode != 0) floatArrayOf(0.14f, 0.85f, 0.52f, 0.78f) else floatArrayOf(1f, 1f, 1f, 0.18f)
+        pillBtn(cinemaBar, vrLabel, 0.47f, by, 0.14f, 0.072f, vrCol) {
+            toggleVrVideoSphere(focused ?: cinemaWin)
+            buildCinemaBar()
+        }
+        pillBtn(cinemaBar, "Z${prefs.videoZoom}%", 0.63f, by, 0.13f, 0.072f) {
+            prefs.videoZoom = when (prefs.videoZoom) { 80 -> 100; 100 -> 120; 120 -> 140; else -> 80 }
+            syncVisualSettings()
+            buildCinemaBar()
+        }
+        circleBtn(cinemaBar, Glyph.IMMERSE, 0.75f, by, 0.068f) {
             environment.dim = if (environment.dim > 0.4f) 0.12f else 0.72f
         }
-        circleBtn(cinemaBar, Glyph.CLOSE, 0.66f, by, 0.076f, 0.35f) { exitCinemaHall() }
+        circleBtn(cinemaBar, Glyph.CLOSE, 0.83f, by, 0.068f, 0.38f) {
+            clearVrVideoSphere(); exitCinemaHall()
+        }
 
         // Bottom white grab handle
-        cinemaBar.add(Element(0f, -h * 0.5f - 0.038f, 0.32f, 0.024f, Shaders.SOLID).apply {
+        cinemaBar.add(Element(0f, -h * 0.5f - 0.038f, 0.34f, 0.024f, Shaders.SOLID).apply {
             radius = 0.012f; color = floatArrayOf(1f, 1f, 1f, 0.85f); grab = true; hitPad = 0.03f
         })
+    }
+
+    private fun toggleVrVideoSphere(target: Window3D?) {
+        if (target == null) {
+            toast("Open a video or YouTube 360 first!")
+            return
+        }
+        val next = (environment.videoSphereMode + 1) % 3
+        environment.videoSphereMode = next
+        if (next == 0) {
+            vrVideoWin = null
+            environment.videoSphereTex = 0
+            toast(tr("Returned to Cinema Screen", "সিনেমা স্ক্রিনে ফিরে এসেছেন"))
+        } else {
+            vrVideoWin = target
+            environment.videoSphereTex = target.tex
+            environment.videoSphereMatrix = target.texMatrix
+            toast(if (next == 1) tr("360° VR Video Immersion ON — Look all around!", "৩৬০° ভিআর ভিডিও চালু — চারদিকে তাকান!") else tr("180° VR180 Immersion ON!", "১৮০° ভিআর মোড চালু!"))
+        }
+    }
+
+    private fun clearVrVideoSphere() {
+        vrVideoWin = null
+        environment.videoSphereMode = 0
+        environment.videoSphereTex = 0
     }
 
     private fun fmtSec(sec: Int): String = String.format(Locale.US, "%d:%02d", sec / 60, sec % 60)
@@ -867,19 +1237,35 @@ class Scene(
 
     private fun start3DGame(mode: VrGameMode) {
         if (cinemaActive) exitCinemaHall()
+        clearVrVideoSphere()
         if (games3D.mode == VrGameMode.NONE) envBeforeCinemaOrGame = prefs.environment
-        // Hide floating windows cleanly while in 3D VR Game arena
         activeSheet = Sheet.NONE
         dockVisible = false
         val targetEnv = when (mode) {
             VrGameMode.KOPA_KATANA -> Environment.KOPA_KIND
+            VrGameMode.BOWLING_3D -> Environment.BOWLING_KIND
+            VrGameMode.ROLLER_COASTER -> {
+                val cw = CoasterWorld.fromIndex(prefs.coasterWorld)
+                games3D.coasterWorld = cw
+                Environment.PHOTO_BASE + Environment.PLACES.indexOfFirst { it.id == cw.envId }.coerceAtLeast(0)
+            }
+            VrGameMode.HORROR_ASYLUM -> Environment.HORROR_ASYLUM_KIND
+            VrGameMode.HORROR_MANSION -> Environment.HORROR_MANSION_KIND
+            VrGameMode.HORROR_FOREST -> Environment.HORROR_FOREST_KIND
             VrGameMode.SPACE_BLASTER -> Environment.SPACE_KIND
             VrGameMode.SKY_FLIGHT -> Environment.FLIGHT_KIND
             VrGameMode.NEON_ARCHERY -> Environment.ARCHERY_KIND
             VrGameMode.NONE -> envBeforeCinemaOrGame
         }
         environment.selectInstant(targetEnv)
-        environment.overrideAnimMode = if (mode == VrGameMode.KOPA_KATANA) Shaders.ANIM_LANTERNS else null
+        environment.overrideAnimMode = when (mode) {
+            VrGameMode.KOPA_KATANA -> Shaders.ANIM_LANTERNS
+            VrGameMode.ROLLER_COASTER -> Shaders.ANIM_COASTER
+            VrGameMode.HORROR_ASYLUM -> Shaders.ANIM_HORROR_ASYLUM
+            VrGameMode.HORROR_MANSION -> Shaders.ANIM_HORROR_MANSION
+            VrGameMode.HORROR_FOREST -> Shaders.ANIM_HORROR_FOREST
+            else -> null
+        }
         environment.dim = 0f
         games3D.start(mode)
         lastGameHudKey = ""
@@ -891,6 +1277,7 @@ class Scene(
     private fun exit3DGame() {
         games3D.stop()
         environment.overrideAnimMode = null
+        environment.speedLines = 0f
         environment.selectInstant(envBeforeCinemaOrGame)
         dockVisible = true
         activeSheet = Sheet.MORE
@@ -901,23 +1288,43 @@ class Scene(
     private fun buildGameHud(): Unit = gameHud.rebuild {
         val m = games3D.mode
         if (m == VrGameMode.NONE) return@rebuild
-        val scoreStr = games3D.score.toString()
+        val scoreStr = if (m == VrGameMode.ROLLER_COASTER) "${games3D.score} km/h" else games3D.score.toString()
         val comboStr = "x${games3D.combo}"
-        // Huge glowing score + golden x8 combo badge floating over horizon (exact vibe of Screenshot 1!)
-        label(gameHud, scoreStr, -0.10f, 0.06f, 0.14f, 800)
-        gameHud.add(Element(0.32f, 0.06f, 0.22f, 0.15f, Shaders.SOLID).apply {
-            radius = 0.075f; z = 0.004f
-            color = floatArrayOf(0.96f, 0.68f, 0.12f, 0.85f)
+        // Huge glowing score + golden combo badge + live FPS / ms / Download MB telemetry!
+        label(gameHud, scoreStr, -0.10f, 0.08f, 0.125f, 800)
+        gameHud.add(Element(0.35f, 0.08f, 0.22f, 0.14f, Shaders.SOLID).apply {
+            radius = 0.070f; z = 0.004f
+            color = floatArrayOf(0.96f, 0.68f, 0.12f, 0.88f)
         })
-        label(gameHud, comboStr, 0.32f, 0.06f, 0.082f, 800)
-        val lifeLabel = if (games3D.gameOver) tr("GAME OVER — Tap Restart!", "গেম শেষ — রিস্টার্ট করুন") else "♥ ${games3D.lives}   ·   ${if (handSeen) "HAND KATANA ACTIVE" else "SWING / DRAG"}"
-        label(gameHud, lifeLabel, 0f, -0.075f, 0.036f, 650)
-
-        pillBtn(gameHud, tr("↻ Restart", "↻ রিস্টার্ট"), -0.22f, -0.18f, 0.34f, 0.082f, floatArrayOf(0.22f, 0.72f, 0.96f, 0.55f)) {
-            games3D.start(m); lastGameHudKey = ""; buildGameHud()
+        label(gameHud, comboStr, 0.35f, 0.08f, 0.078f, 800)
+        val statusText = when {
+            games3D.gameOver -> tr("GAME OVER — Tap Restart!", "গেম শেষ — রিস্টার্ট করুন")
+            m == VrGameMode.ROLLER_COASTER -> "360° RIDE · ${perfStats.fps} FPS · ${String.format(Locale.US, "%.1f", perfStats.frameMs)}ms · ${String.format(Locale.US, "%.1f", perfStats.apkDownloadMb)}MB"
+            games3D.isHorrorMode -> "360° FLASHLIGHT · ${perfStats.fps} FPS · ${String.format(Locale.US, "%.1f", perfStats.frameMs)}ms · SPOT THE SHADOW!"
+            else -> "♥ ${games3D.lives} · ${perfStats.fps} FPS · ${String.format(Locale.US, "%.1f", perfStats.frameMs)}ms · ${String.format(Locale.US, "%.1f", perfStats.apkDownloadMb)}MB · DC:${perfStats.drawCalls} Inst:${perfStats.totalInstances}"
         }
-        pillBtn(gameHud, tr("✕ Exit VR Game", "✕ গেম থেকে বের হন"), 0.24f, -0.18f, 0.42f, 0.082f, floatArrayOf(0.88f, 0.22f, 0.22f, 0.60f)) {
-            exit3DGame()
+        label(gameHud, statusText, 0f, -0.055f, 0.030f, 650, 46f)
+
+        if (m == VrGameMode.ROLLER_COASTER) {
+            pillBtn(gameHud, if (games3D.coasterPaused) tr("▶ Resume", "▶ চালু") else tr("❚❚ Pause", "❚❚ বিরতি"), -0.44f, -0.16f, 0.28f, 0.080f, floatArrayOf(0.14f, 0.78f, 0.45f, 0.68f)) {
+                games3D.toggleCoasterPause(); lastGameHudKey = ""; buildGameHud()
+            }
+            pillBtn(gameHud, tr("↻ Restart", "↻ রিস্টার্ট"), -0.14f, -0.16f, 0.26f, 0.080f, floatArrayOf(0.22f, 0.72f, 0.96f, 0.60f)) {
+                games3D.restartCoaster(); lastGameHudKey = ""; buildGameHud()
+            }
+            pillBtn(gameHud, tr("Worlds", "জগৎ"), 0.14f, -0.16f, 0.24f, 0.080f, floatArrayOf(0.62f, 0.32f, 0.94f, 0.62f)) {
+                exit3DGame(); activeSheet = Sheet.COASTER; buildSheet(); syncVisibility()
+            }
+            pillBtn(gameHud, tr("✕ Exit", "✕ প্রস্থান"), 0.42f, -0.16f, 0.26f, 0.080f, floatArrayOf(0.88f, 0.22f, 0.22f, 0.64f)) {
+                exit3DGame()
+            }
+        } else {
+            pillBtn(gameHud, tr("↻ Restart", "↻ রিস্টার্ট"), -0.22f, -0.16f, 0.34f, 0.080f, floatArrayOf(0.22f, 0.72f, 0.96f, 0.60f)) {
+                games3D.start(m); lastGameHudKey = ""; buildGameHud()
+            }
+            pillBtn(gameHud, tr("✕ Exit", "✕ প্রস্থান"), 0.24f, -0.16f, 0.36f, 0.080f, floatArrayOf(0.88f, 0.22f, 0.22f, 0.64f)) {
+                exit3DGame()
+            }
         }
     }
 
@@ -936,7 +1343,16 @@ class Scene(
             syncVisibility()
             return
         }
-        val w = WebWindow3D(context, host.webContainer(), url, title)
+        val tier = QualityTier.fromIndex(prefs.qualityTier)
+        val w = WebWindow3D(
+            context = context,
+            hostContainer = host.webContainer(),
+            initialUrl = url,
+            labelTitle = title,
+            drawIntervalMs = tier.webDrawIntervalMs,
+            initialJsEnabled = prefs.browserJsEnabled,
+            onHistoryEntry = { t, u -> prefs.browserHistory = WebXrDiagnostics.appendHistory(prefs.browserHistory, t, u) },
+        )
         w.size = if (cinemaActive) 1.50f else 1.24f
         windows.add(w)
         placeInFront(w, if (cinemaActive) 2.35f else 1.92f, if (cinemaActive) 7.5f else 6f)
@@ -1020,54 +1436,71 @@ class Scene(
             blocks = true
         })
 
-        // Top floating browser toolbar for WebWindow3D (EXACT match to Screenshot 3!)
+        // Top floating browser toolbar for WebWindow3D (draggable header + 360 VR button + Cinema + Keyboard!)
         if (w is WebWindow3D) {
             val topY = wh * 0.5f + 0.068f
             w.panel.add(Element(0f, topY, ww, 0.105f, Shaders.GLASS).apply {
-                radius = 0.052f; color = floatArrayOf(0.05f, 0.07f, 0.12f, 0.58f)
+                radius = 0.052f; color = floatArrayOf(0.05f, 0.07f, 0.12f, 0.62f); grab = true
             })
             circleBtn(w.panel, Glyph.BACK, -ww * 0.5f + 0.068f, topY, 0.072f) { w.goBack() }
-            circleBtn(w.panel, Glyph.RELOAD, -ww * 0.5f + 0.155f, topY, 0.072f) { w.reload() }
-            label(w.panel, w.currentUrl.removePrefix("https://").removePrefix("http://").take(28), -0.02f, topY, 0.032f, 600, 18f)
-            circleBtn(w.panel, Glyph.KEYBOARD, ww * 0.5f - 0.24f, topY, 0.072f) { focused = w; toggleKeyboard() }
-            circleBtn(w.panel, Glyph.CINEMA, ww * 0.5f - 0.155f, topY, 0.072f) {
+            pillBtn(w.panel, "▶", -ww * 0.5f + 0.145f, topY, 0.064f, 0.064f) { w.goForward() }
+            circleBtn(w.panel, Glyph.RELOAD, -ww * 0.5f + 0.225f, topY, 0.072f) { w.reload() }
+            label(w.panel, w.currentUrl.removePrefix("https://").removePrefix("http://").take(20), -0.06f, topY, 0.028f, 600, 14f)
+            pillBtn(w.panel, "XR", ww * 0.5f - 0.49f, topY, 0.10f, 0.068f, floatArrayOf(0.18f, 0.52f, 0.96f, 0.72f)) {
+                host.openInChrome(w.currentUrl)
+                toast("Opening in Chrome (Native WebXR)")
+            }
+            pillBtn(w.panel, "360°", ww * 0.5f - 0.36f, topY, 0.13f, 0.068f, floatArrayOf(0.14f, 0.80f, 0.58f, 0.65f)) {
+                toggleVrVideoSphere(w)
+            }
+            circleBtn(w.panel, Glyph.KEYBOARD, ww * 0.5f - 0.23f, topY, 0.072f) { focused = w; toggleKeyboard() }
+            circleBtn(w.panel, Glyph.CINEMA, ww * 0.5f - 0.145f, topY, 0.072f) {
                 environment.selectInstant(Environment.CINEMA_KIND)
                 environment.overrideAnimMode = Shaders.ANIM_CINEMA
-                environment.dim = 0.35f; environment.cinemaGlow = 0.85f
-                w.size = (w.size * 1.25f).coerceAtMost(2.2f)
+                environment.dim = 0.25f; environment.cinemaGlow = 0.90f
+                w.size = (w.size * 1.20f).coerceAtMost(2.3f)
                 buildWindowFrame(w)
             }
-            circleBtn(w.panel, Glyph.ROTATE, ww * 0.5f - 0.068f, topY, 0.072f) { w.flip(true); buildWindowFrame(w) }
+            circleBtn(w.panel, Glyph.ROTATE, ww * 0.5f - 0.062f, topY, 0.072f) { w.flip(true); buildWindowFrame(w) }
         }
 
-        // Left side quick Zoom (+ / -) buttons (matching Screenshot 3!)
+        // Left side quick Zoom (+ / -) & Snap-to-Front buttons
         val leftX = -ww * 0.5f - 0.075f
-        circleBtn(w.panel, Glyph.PLUS, leftX, 0.11f, 0.082f, 0.26f) {
-            w.size = (w.size * 1.16f).coerceAtMost(2.5f); buildWindowFrame(w)
+        circleBtn(w.panel, Glyph.PLUS, leftX, 0.11f, 0.082f, 0.28f) {
+            w.size = (w.size * 1.16f).coerceAtMost(2.6f); buildWindowFrame(w)
         }
-        circleBtn(w.panel, Glyph.MINUS, leftX, 0.0f, 0.082f, 0.26f) {
+        circleBtn(w.panel, Glyph.MINUS, leftX, 0.0f, 0.082f, 0.28f) {
             w.size = (w.size * 0.86f).coerceAtLeast(0.55f); buildWindowFrame(w)
         }
-        circleBtn(w.panel, Glyph.GRAB_HAND, leftX, -0.11f, 0.082f, 0.26f) {
-            placeInFront(w, 1.95f, 0.12f)
+        circleBtn(w.panel, Glyph.GRAB_HAND, leftX, -0.11f, 0.082f, 0.28f) {
+            placeInFront(w, 1.95f, 6f)
         }
 
-        // Bottom VisionOS ornament bar: Close ✕ + White Drag Grab Bar + Resize Corner
+        // Bottom VisionOS ornament bar: Close ✕ + White Drag Grab Bar + Near/Far + Live Corner Resize Handle!
         val botY = -wh * 0.5f - 0.062f
         circleBtn(w.panel, Glyph.CLOSE, -0.26f, botY, 0.076f, 0.35f) {
+            if (vrVideoWin === w) clearVrVideoSphere()
             if (w === cinemaWin) exitCinemaHall() else close(w)
         }
         w.panel.add(Element(0f, botY, 0.34f, 0.028f, Shaders.SOLID).apply {
-            radius = 0.014f; color = floatArrayOf(0.95f, 0.97f, 1f, 0.88f); grab = true; hitPad = 0.035f
+            radius = 0.014f; color = floatArrayOf(0.95f, 0.97f, 1f, 0.90f); grab = true; hitPad = 0.038f
         })
-        circleBtn(w.panel, Glyph.FAR, 0.25f, botY, 0.072f, 0.20f) {
+        circleBtn(w.panel, Glyph.FAR, 0.24f, botY, 0.072f, 0.22f) {
             w.distance = (w.distance + 0.45f).coerceAtMost(5.5f)
             placeInFront(w, w.distance, w.panel.targetPitch)
         }
-        circleBtn(w.panel, Glyph.NEAR, 0.35f, botY, 0.072f, 0.20f) {
+        circleBtn(w.panel, Glyph.NEAR, 0.34f, botY, 0.072f, 0.22f) {
             w.distance = (w.distance - 0.45f).coerceAtLeast(0.85f)
             placeInFront(w, w.distance, w.panel.targetPitch)
         }
+        // Interactive VisionOS Bottom-Right Corner Resize Handle (drag smoothly to resize any window live!)
+        w.panel.add(Element(ww * 0.5f + 0.048f, -wh * 0.5f - 0.048f, 0.082f, 0.082f, Shaders.SOLID).apply {
+            radius = 0.041f; z = 0.006f; color = floatArrayOf(0.24f, 0.78f, 1.0f, 0.72f)
+            corner = true; window = w; hitPad = 0.045f; lift = 0.03f
+        })
+        w.panel.add(Element(ww * 0.5f + 0.048f, -wh * 0.5f - 0.048f, 0.050f, 0.050f, Shaders.IMAGE).apply {
+            tex = text.glyph(Glyph.CORNER).id; z = 0.012f
+        })
     }
 
     private fun gatherAll() {
@@ -1169,6 +1602,17 @@ class Scene(
     }
 
     fun onShellReady() = Unit
+    fun openInitialMode(modeKey: String?) {
+        when (modeKey) {
+            "cinema" -> enterCinemaHall()
+            "kopa" -> start3DGame(VrGameMode.KOPA_KATANA)
+            "bowling" -> start3DGame(VrGameMode.BOWLING_3D)
+            "coaster" -> start3DGame(VrGameMode.ROLLER_COASTER)
+            "horror_asylum" -> start3DGame(VrGameMode.HORROR_ASYLUM)
+            "horror_mansion" -> start3DGame(VrGameMode.HORROR_MANSION)
+            "perf" -> { activeSheet = Sheet.PERF; buildSheet(); syncVisibility() }
+        }
+    }
     fun onPcPause() { pcWindow?.setActive(false) }
     fun onPcResume() { pcWindow?.setActive(true) }
     fun onVrPause() { cinemaWin?.pause() }
@@ -1211,6 +1655,7 @@ class Scene(
 
     fun onBack() {
         when {
+            environment.videoSphereMode != 0 -> clearVrVideoSphere()
             games3D.mode != VrGameMode.NONE -> exit3DGame()
             kb.visible -> kb.close()
             activeSheet != Sheet.NONE -> { activeSheet = Sheet.NONE; syncVisibility() }
@@ -1320,6 +1765,12 @@ class Scene(
         downAt = SystemClock.uptimeMillis()
         pressed = Hit(h.panel, el, h.x, h.y, h.t)
         el.press = 1f
+        if (el.corner && el.window != null) {
+            resizeWin = el.window
+            resizeStartSize = el.window!!.size
+            resizeStartYaw = rayYaw()
+            return true
+        }
         if (el.grab) {
             grabYaw = h.panel.targetYaw
             grabPitch = h.panel.targetPitch
@@ -1343,10 +1794,11 @@ class Scene(
         val p = pressed
         pressed = null
         isDown = false
+        resizeWin = null
         if (p == null) return
         val el = p.element
         el?.press = 0f
-        if (el == null || el.grab) return
+        if (el == null || el.grab || el.corner) return
         el.window?.let { w -> w.touchUp(); return }
         val held = SystemClock.uptimeMillis() - downAt
         if (held > 550L && el.onLong != null) el.onLong?.invoke()
@@ -1374,6 +1826,14 @@ class Scene(
         val now = SystemClock.uptimeMillis()
         environment.update(dt)
 
+        // Keep flashlight & speed-lines synchronized with live head/hand ray & Roller Coaster velocity!
+        environment.flashDir[0] = ray[0]; environment.flashDir[1] = ray[1]; environment.flashDir[2] = ray[2]
+        environment.speedLines = games3D.speedLinesStrength
+        if (vrVideoWin != null && !vrVideoWin!!.closed) {
+            environment.videoSphereTex = vrVideoWin!!.tex
+            environment.videoSphereMatrix = vrVideoWin!!.texMatrix
+        }
+
         // Update 3D VR Games with live hand/pointer ray!
         if (games3D.mode != VrGameMode.NONE) {
             games3D.update(
@@ -1387,17 +1847,22 @@ class Scene(
             ) { finishedMode, finalScore ->
                 when (finishedMode) {
                     VrGameMode.KOPA_KATANA -> if (finalScore > prefs.kopaBest) prefs.kopaBest = finalScore
+                    VrGameMode.BOWLING_3D -> if (finalScore > prefs.bowlingBest) prefs.bowlingBest = finalScore
+                    VrGameMode.ROLLER_COASTER -> if (finalScore > prefs.coasterBest) prefs.coasterBest = finalScore
                     VrGameMode.SPACE_BLASTER -> if (finalScore > prefs.blasterBest) prefs.blasterBest = finalScore
                     VrGameMode.SKY_FLIGHT -> if (finalScore > prefs.flightBest) prefs.flightBest = finalScore
                     VrGameMode.NEON_ARCHERY -> if (finalScore > prefs.archeryBest) prefs.archeryBest = finalScore
-                    VrGameMode.NONE -> Unit
+                    else -> Unit
                 }
             }
-            val hudKey = "${games3D.score}|${games3D.combo}|${games3D.lives}|${games3D.gameOver}|$handSeen"
+            val hudKey = "${games3D.score}|${games3D.combo}|${games3D.lives}|${games3D.gameOver}|${perfStats.fps / 2}|${perfStats.drawCalls}"
             if (hudKey != lastGameHudKey) {
                 lastGameHudKey = hudKey
                 buildGameHud()
             }
+        }
+        if (activeSheet == Sheet.PERF && (now / 500L) != ((now - 18L) / 500L)) {
+            buildSheet()
         }
 
         // Refresh dock telemetry once per second
@@ -1431,17 +1896,25 @@ class Scene(
 
         syncVisibility()
 
-        // Active drag on floating grab bars or windows
+        // Active drag on floating grab bars, corner resize handles, or window content
         val pr = pressed
         if (isDown && pr != null) {
             val el = pr.element
-            if (el != null && el.grab) {
+            val rw = resizeWin
+            if (rw != null && el?.corner == true) {
+                val dYaw = rayYaw() - resizeStartYaw
+                val newSize = (resizeStartSize - dYaw * 0.045f).coerceIn(0.55f, 2.75f)
+                if (abs(newSize - rw.size) > 0.03f) {
+                    rw.size = newSize
+                    buildWindowFrame(rw)
+                }
+            } else if (el != null && el.grab) {
                 val dy = rayYaw() - pressYaw
                 val dp = rayPitch() - pressPitch
                 pr.panel.targetYaw = grabYaw + dy
                 pr.panel.targetPitch = (grabPitch + dp).coerceIn(-45f, 45f)
                 if (pr.panel.free) {
-                    val newDist = (grabDistance + (handDepth - depthAtPress) * 2.5f).coerceIn(0.85f, 4.5f)
+                    val newDist = (grabDistance + (handDepth - depthAtPress) * 2.5f).coerceIn(0.85f, 4.8f)
                     Panel.direction(pr.panel.targetYaw, pr.panel.targetPitch, tmp)
                     for (i in 0..2) pr.panel.targetPos[i] = eye[i] + tmp[i] * newDist
                 }
@@ -1453,11 +1926,11 @@ class Scene(
             }
         }
 
-        // Update all open & closing 3D windows
+        // Update all open & closing 3D windows (hide flat panel while its texture is projected 360° around you!)
         for (i in windows.indices) {
             val w = windows[i]
             w.updateTexture()
-            w.panel.visible = games3D.mode == VrGameMode.NONE
+            w.panel.visible = games3D.mode == VrGameMode.NONE && !(environment.videoSphereMode != 0 && vrVideoWin === w)
             w.panel.update(1f - kotlin.math.exp(-dt * 12f), eye, dt)
         }
         val cIt = closing.iterator()
@@ -1549,15 +2022,23 @@ class Scene(
         }
     }
 
-    fun draw(head: FloatArray, viewProj: FloatArray, tans: FloatArray) {
-        // 1. Draw Animated Photorealistic 360° Environment / Luxury Cinema Hall / Camera Passthrough
-        environment.draw(head, tans, viewProj, eye)
+    fun prepareShadows() {
+        games3D.updateCachedShadowMap(eye)
+    }
 
-        // 2. Draw Real Stereo 3D VR Games (with 16-bit depth testing & metallic lighting!)
+    fun draw(head: FloatArray, viewProj: FloatArray, tans: FloatArray, drawUi: Boolean = true, eyeIndex: Int = 0) {
+        // 1. Draw Ultra-Sharp 4K Animated 360° Environment / Luxury IMAX Cinema / 360°/180° Mono+SBS+TB VR Video / Camera Passthrough
+        environment.draw(head, tans, viewProj, eye, eyeIndex)
+
+        // 2. Draw Real Stereo 3D PBR VR Games / Bowling / Roller Coaster / VR Horror!
         if (games3D.mode != VrGameMode.NONE) {
             games3D.draw(viewProj, eye)
         }
 
+        if (drawUi) drawUiOnly(head, viewProj)
+    }
+
+    fun drawUiOnly(head: FloatArray, viewProj: FloatArray) {
         // 3. Draw All Curved VisionOS Frosted-Glass Floating Panels, Windows & Reticle
         Matrix.transposeM(headInv, 0, head, 0)
         glEnable(GL_BLEND)
@@ -1586,7 +2067,7 @@ class Scene(
         }
         for (p in list) drawPanel(p)
 
-        // Draw Gaze/Hand Pointer Reticle Dot & Dwell Ring (hidden during Kopa sword swing so katana feels pure)
+        // Draw Gaze/Hand Pointer Reticle Dot & Dwell Ring
         if (pointerActive && (games3D.mode == VrGameMode.NONE || hit?.element != null)) {
             drawReticle(viewProj)
         }
@@ -1671,6 +2152,7 @@ class Scene(
 
     fun destroy() {
         closeAll()
+        games3D.release()
         gameAudio.release()
     }
 }

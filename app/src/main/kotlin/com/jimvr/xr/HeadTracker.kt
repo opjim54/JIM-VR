@@ -50,6 +50,18 @@ class HeadTracker(context: Context) : SensorEventListener {
 
     val available get() = rotation != null || (accel != null && mag != null)
     val hasGyro get() = rotation != null
+    val hasHardwareGyro: Boolean
+        get() = gyro?.let {
+            val id = "${it.name} ${it.vendor}".lowercase()
+            !id.contains("virtual") && !id.contains("pseudo") && !id.contains("soft")
+        } ?: false
+    val sensorModeLabel: String
+        get() = when {
+            hasHardwareGyro && rotation != null -> "Hardware Gyro + Rotation Vector"
+            rotation != null -> "Virtual Gyro (Software Fusion)"
+            accel != null && mag != null -> "Accel + Mag Fallback (No Gyro)"
+            else -> "Touch Only (No Motion Sensors)"
+        }
 
     fun start() {
         val m = manager ?: return
