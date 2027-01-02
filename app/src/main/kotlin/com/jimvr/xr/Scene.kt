@@ -72,8 +72,8 @@ class Scene(
     // Core floating 3D glass panels
     private val dock = Panel(pitch = -18.5f, dist = 1.62f).apply { pop = true; visible = true }
     private val sheet = Panel(pitch = 4.5f, dist = 1.72f).apply { pop = true }
-    private val cinemaBar = Panel(pitch = -20f, dist = 1.62f).apply { pop = true }
-    private val gameHud = Panel(pitch = 16f, dist = 1.75f).apply { pop = true }
+    private val cinemaBar = Panel(pitch = -20.5f, dist = 1.62f).apply { pop = true }
+    private val gameHud = Panel(pitch = 20f, dist = 2.05f).apply { pop = true }
     private val recallPill = Panel(pitch = -24f, dist = 1.55f).apply { pop = true }
     private val toast = Panel(pitch = -10f, dist = 1.45f).apply { pop = true }
     private val wrist = Panel(dist = 1.18f).apply { pop = true }
@@ -156,6 +156,7 @@ class Scene(
     private var dwellElement: Element? = null
     private val dwellRay = FloatArray(3)
     private var dwellSpent = false
+    private var dwellBlockedUntil = SystemClock.uptimeMillis() + 2200L
 
     // GL state cache
     private val tmp = FloatArray(3)
@@ -783,9 +784,9 @@ class Scene(
         val cw = cinemaWin ?: CinemaWindow3D(context).also { w ->
             cinemaWin = w
             w.size = 1.75f
-            w.distance = 2.65f
+            w.distance = 2.55f
             windows.add(w)
-            placeInFront(w, 2.65f, 0.18f)
+            placeInFront(w, 2.55f, 8.5f)
             buildWindowFrame(w)
         }
         focused = cw
@@ -816,9 +817,9 @@ class Scene(
     }
 
     private fun buildCinemaBar(): Unit = cinemaBar.rebuild {
-        val w = 1.38f; val h = 0.24f
+        val w = 1.52f; val h = 0.24f
         cinemaBar.add(Element(0f, 0f, w, h, Shaders.GLASS).apply {
-            radius = 0.06f; color = floatArrayOf(0.05f, 0.07f, 0.12f, 0.56f)
+            radius = 0.06f; color = floatArrayOf(0.05f, 0.07f, 0.12f, 0.58f)
         })
         val cw = cinemaWin
         val timeText = if (cw != null && cw.mediaLoaded) {
@@ -829,21 +830,25 @@ class Scene(
         label(cinemaBar, timeText, 0f, 0.065f, 0.028f, 600, 26f)
 
         val by = -0.028f
-        circleBtn(cinemaBar, Glyph.VOLUME_DOWN, -0.56f, by, 0.080f) { toast("Vol ${host.volume(-1)}") }
-        circleBtn(cinemaBar, Glyph.VOLUME_UP, -0.45f, by, 0.080f) { toast("Vol ${host.volume(+1)}") }
-        pillBtn(cinemaBar, "-10", -0.31f, by, 0.13f, 0.078f) { cinemaWin?.seekDeltaMs(-10_000) }
-        circleBtn(cinemaBar, if (cw?.isPlaying == true) Glyph.PAUSE else Glyph.PLAY, -0.15f, by, 0.095f, 0.28f) {
+        circleBtn(cinemaBar, Glyph.VOLUME_DOWN, -0.60f, by, 0.080f) { toast("Vol ${host.volume(-1)}") }
+        circleBtn(cinemaBar, Glyph.VOLUME_UP, -0.49f, by, 0.080f) { toast("Vol ${host.volume(+1)}") }
+        pillBtn(cinemaBar, "-10", -0.35f, by, 0.13f, 0.078f) { cinemaWin?.seekDeltaMs(-10_000) }
+        circleBtn(cinemaBar, if (cw?.isPlaying == true) Glyph.PAUSE else Glyph.PLAY, -0.19f, by, 0.095f, 0.28f) {
             if (cw?.mediaLoaded == true) { cw.togglePlayPause(); buildCinemaBar() }
             else host.pickCinemaVideo()
         }
-        pillBtn(cinemaBar, "+10", 0.01f, by, 0.13f, 0.078f) { cinemaWin?.seekDeltaMs(+10_000) }
-        pillBtn(cinemaBar, tr("Pick Video", "ভিডিও বাছুন"), 0.21f, by, 0.22f, 0.078f, floatArrayOf(0.95f, 0.62f, 0.10f, 0.68f)) {
+        pillBtn(cinemaBar, "+10", -0.03f, by, 0.13f, 0.078f) { cinemaWin?.seekDeltaMs(+10_000) }
+        pillBtn(cinemaBar, tr("Pick Video", "ভিডিও বাছুন"), 0.18f, by, 0.22f, 0.078f, floatArrayOf(0.95f, 0.62f, 0.10f, 0.68f)) {
             host.pickCinemaVideo()
         }
-        pillBtn(cinemaBar, "YouTube", 0.43f, by, 0.18f, 0.078f, floatArrayOf(0.92f, 0.18f, 0.18f, 0.55f)) {
+        pillBtn(cinemaBar, "YouTube", 0.41f, by, 0.19f, 0.078f, floatArrayOf(0.92f, 0.18f, 0.18f, 0.58f)) {
+            if (cinemaWin != null && cinemaWin?.mediaLoaded == false) {
+                cinemaWin?.let { close(it) }
+                cinemaWin = null
+            }
             openWebApp("https://m.youtube.com", "YouTube Cinema")
         }
-        circleBtn(cinemaBar, Glyph.IMMERSE, 0.57f, by, 0.076f) {
+        circleBtn(cinemaBar, Glyph.IMMERSE, 0.56f, by, 0.076f) {
             environment.dim = if (environment.dim > 0.4f) 0.12f else 0.72f
         }
         circleBtn(cinemaBar, Glyph.CLOSE, 0.66f, by, 0.076f, 0.35f) { exitCinemaHall() }
@@ -932,8 +937,9 @@ class Scene(
             return
         }
         val w = WebWindow3D(context, host.webContainer(), url, title)
+        w.size = if (cinemaActive) 1.50f else 1.24f
         windows.add(w)
-        placeInFront(w, 1.95f, 0.14f)
+        placeInFront(w, if (cinemaActive) 2.35f else 1.92f, if (cinemaActive) 7.5f else 6f)
         buildWindowFrame(w)
         focused = w
         activeSheet = Sheet.NONE
@@ -1485,8 +1491,8 @@ class Scene(
             }
         }
 
-        // Gaze dwell click (if enabled & not using active touch)
-        if (prefs.dwell && pointerActive && !isDown && curEl != null && curEl.onClick != null && !handSeen) {
+        // Gaze dwell click (Headset Stereo VR mode only, after startup/sheet grace period)
+        if (prefs.stereo && prefs.dwell && now >= dwellBlockedUntil && pointerActive && !isDown && curEl != null && curEl.onClick != null && !handSeen) {
             if (curEl !== dwellElement) {
                 dwellElement = curEl; dwell = 0f; dwellSpent = false; ray.copyInto(dwellRay)
             } else if (!dwellSpent) {

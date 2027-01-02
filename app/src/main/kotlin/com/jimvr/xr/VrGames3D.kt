@@ -62,6 +62,15 @@ class VrGames3D(private val audio: GameAudio) {
     private var spawnTimer = 0f
     private var gameTime = 0f
 
+    // Player-facing horizontal arena basis locked when game starts so targets ALWAYS spawn in front of you!
+    private var arenaLocked = false
+    private var arenaYawDeg = 0f
+    private var fwdX = 0f
+    private var fwdZ = -1f
+    private var rightX = 1f
+    private var rightZ = 0f
+    private var initialWaveSpawned = false
+
     // Reusable 3D matrices (zero per-frame allocations!)
     private val mModel = FloatArray(16)
     private val mTmp = FloatArray(16)
@@ -153,10 +162,12 @@ class VrGames3D(private val audio: GameAudio) {
         combo = 1
         lives = if (newMode == VrGameMode.NEON_ARCHERY) 12 else 3
         gameOver = false
-        spawnTimer = 0.35f
+        spawnTimer = 0.05f
         gameTime = 0f
         drawCharge = 0f
         wasPinched = false
+        arenaLocked = false
+        initialWaveSpawned = false
         targets.clear()
         halves.clear()
         sparks.clear()
@@ -168,22 +179,6 @@ class VrGames3D(private val audio: GameAudio) {
             VrGameMode.SKY_FLIGHT -> "Steer with hand or head through golden 3D rings!"
             VrGameMode.NEON_ARCHERY -> "Aim, hold pinch to draw 3D bow, release to fire!"
             VrGameMode.NONE -> ""
-        }
-        if (newMode == VrGameMode.SKY_FLIGHT) {
-            for (i in 0 until 5) {
-                targets.add(
-                    SliceTarget(
-                        x = (Random.nextFloat() - 0.5f) * 1.9f,
-                        y = (Random.nextFloat() - 0.45f) * 1.2f,
-                        z = -7f - i * 4.2f,
-                        vx = 0f, vy = 0f, vz = 4.6f,
-                        rx = 0f, ry = 0f, vrx = 0f, vry = 40f,
-                        radius = 0.62f, isBomb = false, r = 1f, g = 0.78f, b = 0.18f,
-                    )
-                )
-            }
-        } else if (newMode == VrGameMode.NEON_ARCHERY) {
-            spawnArcheryTarget()
         }
     }
 
@@ -214,13 +209,50 @@ class VrGames3D(private val audio: GameAudio) {
         if (mode == VrGameMode.NONE) return
         gameTime += dt
 
+        // Lock player-facing horizontal arena basis on first frame so all 3D games spawn directly ahead!
+        if (!arenaLocked) {
+            arenaLocked = true
+            val fx = -headM[8]
+            val fz = -headM[10]
+            val flen = hypot(fx, fz)
+            if (flen > 1e-4f) {
+                fwdX = fx / flen
+                fwdZ = fz / flen
+            } else {
+                fwdX = 0f; fwdZ = -1f
+            }
+            rightX = -fwdZ
+            rightZ = fwdX
+            arenaYawDeg = Math.toDegrees(atan2(-fwdX.toDouble(), -fwdZ.toDouble())).toFloat()
+
+            if (mode == VrGameMode.SKY_FLIGHT) {
+                for (i in 0 until 5) {
+                    val sx = (Random.nextFloat() - 0.5f) * 1.8f
+                    val sy = (Random.nextFloat() - 0.4f) * 1.1f
+                    val d = 6.5f + i * 4.2f
+                    targets.add(
+                        SliceTarget(
+                            x = eye[0] + rightX * sx + fwdX * d,
+                            y = eye[1] + sy,
+                            z = eye[2] + rightZ * sx + fwdZ * d,
+                            vx = -fwdX * 4.6f, vy = 0f, vz = -fwdZ * 4.6f,
+                            rx = 0f, ry = 0f, vrx = 0f, vry = 40f,
+                            radius = 0.62f, isBomb = false, r = 1f, g = 0.78f, b = 0.18f,
+                        )
+                    )
+                }
+            } else if (mode == VrGameMode.NEON_ARCHERY) {
+                spawnArcheryTarget(eye)
+            }
+        }
+
         // Update 3D weapon position cleanly from tracked hand (or pointer ray fallback)
         weaponPos.copyInto(weaponPrev)
-        val reach = if (handTracked) (handDepth * 1.45f).coerceIn(0.65f, 1.55f) else 1.18f
+        val reach = if (handTracked) (handDepth * 1.45f).coerceIn(0.65f, 1.50f) else 1.16f
         val targetX = eye[0] + rayDir[0] * reach
-        val targetY = eye[1] + rayDir[1] * reach - 0.16f
+        val targetY = eye[1] + rayDir[1] * reach - 0.18f
         val targetZ = eye[2] + rayDir[2] * reach
-        val smooth = 1f - kotlin.math.exp(-dt * (if (handTracked) 22f else 18f))
+        val smooth = 1f - kotlin.math.exp(-dt * (if (handTracked) 24f else 22f))
         weaponPos[0] += (targetX - weaponPos[0]) * smooth
         weaponPos[1] += (targetY - weaponPos[1]) * smooth
         weaponPos[2] += (targetZ - weaponPos[2]) * smooth
@@ -230,22 +262,23 @@ class VrGames3D(private val audio: GameAudio) {
         weaponVel[1] = (weaponPos[1] - weaponPrev[1]) * invDt
         weaponVel[2] = (weaponPos[2] - weaponPrev[2]) * invDt
 
-        // Dynamic Katana tilt following swing direction
-        val targetZRot = (-weaponVel[0] * 14f - 12f).coerceIn(-68f, 68f)
-        val targetXPitch = (weaponVel[1] * 10f - 26f).coerceIn(-65f, 35f)
-        swingAngleZ += (targetZRot - swingAngleZ) * (1f - kotlin.math.exp(-dt * 16f))
-        swingPitchX += (targetXPitch - swingPitchX) * (1f - kotlin.math.exp(-dt * 16f))
+        // Project horizontal velocity onto player's right vector so sword leans naturally with any head orientation
+        val lateralVel = weaponVel[0] * rightX + weaponVel[2] * rightZ
+        val targetZRot = (-lateralVel * 18f - 10f).coerceIn(-72f, 72f)
+        val targetXPitch = (weaponVel[1] * 12f - 24f).coerceIn(-65f, 35f)
+        swingAngleZ += (targetZRot - swingAngleZ) * (1f - kotlin.math.exp(-dt * 18f))
+        swingPitchX += (targetXPitch - swingPitchX) * (1f - kotlin.math.exp(-dt * 18f))
 
-        // Compute Katana blade tip in world space (0.95m blade extending forward-up from hilt)
+        // Compute Katana blade tip in world space aligned with arena yaw
         val radZ = Math.toRadians(swingAngleZ.toDouble())
         val radX = Math.toRadians(swingPitchX.toDouble())
-        val bladeLen = 1.05f
-        val bx = -sin(radZ).toFloat() * bladeLen
-        val by = cos(radZ).toFloat() * cos(radX).toFloat() * bladeLen
-        val bz = -cos(radZ).toFloat() * sin(-radX).toFloat() * bladeLen - 0.35f
-        weaponTip[0] = weaponPos[0] + bx
-        weaponTip[1] = weaponPos[1] + by
-        weaponTip[2] = weaponPos[2] + bz
+        val bladeLen = 1.08f
+        val localX = -sin(radZ).toFloat() * bladeLen
+        val localY = cos(radZ).toFloat() * cos(radX).toFloat() * bladeLen
+        val localFwd = cos(radZ).toFloat() * sin(-radX).toFloat() * bladeLen + 0.35f
+        weaponTip[0] = weaponPos[0] + rightX * localX + fwdX * localFwd
+        weaponTip[1] = weaponPos[1] + localY
+        weaponTip[2] = weaponPos[2] + rightZ * localX + fwdZ * localFwd
 
         // Update floating 3D sky lanterns in Kopa world
         if (mode == VrGameMode.KOPA_KATANA) {
@@ -302,33 +335,38 @@ class VrGames3D(private val audio: GameAudio) {
     private fun updateKopa(dt: Float, eye: FloatArray, onFinished: (VrGameMode, Int) -> Unit) {
         spawnTimer -= dt
         if (spawnTimer <= 0f) {
-            spawnTimer = (1.05f - (score / 12000f)).coerceIn(0.42f, 1.05f)
-            val isBomb = Random.nextFloat() < 0.18f && score >= 150
-            val sideX = (Random.nextFloat() - 0.5f) * 1.45f
+            spawnTimer = (0.92f - (score / 12000f)).coerceIn(0.42f, 0.92f)
+            val count = if (!initialWaveSpawned) { initialWaveSpawned = true; 2 } else 1
             val palette = arrayOf(
-                floatArrayOf(0.18f, 0.78f, 1.0f),  // Glowing Cyan Cube
-                floatArrayOf(0.96f, 0.30f, 0.58f), // Luminous Crimson/Magenta Cube
-                floatArrayOf(1.0f, 0.75f, 0.16f),  // Lantern Gold Cube
-                floatArrayOf(0.18f, 0.92f, 0.56f), // Emerald Cube
+                floatArrayOf(0.14f, 0.72f, 1.0f),  // Glowing Cyan Cube
+                floatArrayOf(0.98f, 0.24f, 0.38f), // Crimson Lantern Cube
+                floatArrayOf(1.0f, 0.76f, 0.14f),  // Golden Amber Cube
+                floatArrayOf(0.16f, 0.92f, 0.56f), // Emerald Cube
             )
-            val c = if (isBomb) floatArrayOf(0.88f, 0.12f, 0.12f) else palette[Random.nextInt(palette.size)]
-            targets.add(
-                SliceTarget(
-                    x = eye[0] + sideX,
-                    y = eye[1] - 1.35f,
-                    z = eye[2] - (1.45f + Random.nextFloat() * 0.55f),
-                    vx = -sideX * 0.42f + (Random.nextFloat() - 0.5f) * 0.25f,
-                    vy = 3.15f + Random.nextFloat() * 0.55f,
-                    vz = 0.08f,
-                    rx = Random.nextFloat() * 360f,
-                    ry = Random.nextFloat() * 360f,
-                    vrx = 95f + Random.nextFloat() * 90f,
-                    vry = 110f + Random.nextFloat() * 80f,
-                    radius = if (isBomb) 0.18f else 0.22f,
-                    isBomb = isBomb,
-                    r = c[0], g = c[1], b = c[2],
+            repeat(count) { idx ->
+                val isBomb = Random.nextFloat() < 0.16f && score >= 200
+                val sideX = if (count == 2) (if (idx == 0) -0.52f else 0.52f) else (Random.nextFloat() - 0.5f) * 1.25f
+                val dist = 1.45f + Random.nextFloat() * 0.45f
+                val c = if (isBomb) floatArrayOf(0.90f, 0.10f, 0.12f) else palette[Random.nextInt(palette.size)]
+                val lateralVx = -sideX * 0.35f + (Random.nextFloat() - 0.5f) * 0.18f
+                targets.add(
+                    SliceTarget(
+                        x = eye[0] + rightX * sideX + fwdX * dist,
+                        y = eye[1] - 1.05f,
+                        z = eye[2] + rightZ * sideX + fwdZ * dist,
+                        vx = rightX * lateralVx - fwdX * 0.10f,
+                        vy = 2.75f + Random.nextFloat() * 0.48f,
+                        vz = rightZ * lateralVx - fwdZ * 0.10f,
+                        rx = Random.nextFloat() * 360f,
+                        ry = Random.nextFloat() * 360f,
+                        vrx = 95f + Random.nextFloat() * 85f,
+                        vry = 110f + Random.nextFloat() * 75f,
+                        radius = if (isBomb) 0.20f else 0.24f,
+                        isBomb = isBomb,
+                        r = c[0], g = c[1], b = c[2],
+                    )
                 )
-            )
+            }
         }
 
         val it = targets.iterator()
@@ -385,17 +423,20 @@ class VrGames3D(private val audio: GameAudio) {
         spawnTimer -= dt
         if (spawnTimer <= 0f) {
             spawnTimer = (1.15f - score / 15000f).coerceIn(0.45f, 1.15f)
-            val ang = (Random.nextFloat() - 0.5f) * 1.1f
-            val dist = 11.5f
+            val ang = (Random.nextFloat() - 0.5f) * 1.05f
+            val dist = 10.5f
             val isElite = Random.nextFloat() < 0.28f
+            val lx = sin(ang) * dist
+            val lf = cos(ang) * dist
+            val spd = 2.6f + Random.nextFloat() * 1.1f
             targets.add(
                 SliceTarget(
-                    x = eye[0] + sin(ang) * dist,
-                    y = eye[1] + (Random.nextFloat() - 0.35f) * 3.2f,
-                    z = eye[2] - cos(ang) * dist,
-                    vx = -sin(ang) * 2.5f,
+                    x = eye[0] + rightX * lx + fwdX * lf,
+                    y = eye[1] + (Random.nextFloat() - 0.35f) * 2.8f,
+                    z = eye[2] + rightZ * lx + fwdZ * lf,
+                    vx = (-rightX * sin(ang) - fwdX * cos(ang)) * spd,
                     vy = 0f,
-                    vz = cos(ang) * (2.6f + Random.nextFloat() * 1.1f),
+                    vz = (-rightZ * sin(ang) - fwdZ * cos(ang)) * spd,
                     rx = 0f, ry = 0f, vrx = 70f, vry = 110f,
                     radius = if (isElite) 0.45f else 0.36f,
                     isBomb = false,
@@ -437,7 +478,8 @@ class VrGames3D(private val audio: GameAudio) {
             val t = tIt.next()
             t.x += t.vx * dt; t.y += t.vy * dt; t.z += t.vz * dt
             t.rx += t.vrx * dt; t.ry += t.vry * dt
-            if (t.z > eye[2] - 0.7f) {
+            val fwdDist = (t.x - eye[0]) * fwdX + (t.z - eye[2]) * fwdZ
+            if (fwdDist < 0.7f) {
                 tIt.remove(); lives--; combo = 1; audio.play(GameAudio.Sfx.BOMB)
                 if (lives <= 0) { gameOver = true; onFinished(mode, score) }
             }
@@ -445,40 +487,47 @@ class VrGames3D(private val audio: GameAudio) {
     }
 
     private fun updateFlight(dt: Float, eye: FloatArray, rayDir: FloatArray, onFinished: (VrGameMode, Int) -> Unit) {
-        val steerX = eye[0] + rayDir[0] * 1.4f
-        val steerY = eye[1] + rayDir[1] * 1.4f
+        val steerR = (rayDir[0] * rightX + rayDir[2] * rightZ) * 1.45f
+        val steerY = eye[1] + rayDir[1] * 1.45f
         for (t in targets) {
-            t.z += (t.vz + score * 0.0005f) * dt
+            val spd = 4.6f + score * 0.0005f
+            t.x -= fwdX * spd * dt
+            t.z -= fwdZ * spd * dt
             t.ry += t.vry * dt
-            if (t.z >= eye[2] - 0.55f) {
-                val dist = hypot(t.x - steerX, t.y - steerY)
-                if (dist < t.radius + 0.35f) {
+            val fwdDist = (t.x - eye[0]) * fwdX + (t.z - eye[2]) * fwdZ
+            if (fwdDist <= 0.55f) {
+                val ringR = (t.x - eye[0]) * rightX + (t.z - eye[2]) * rightZ
+                val dist = hypot(ringR - steerR, t.y - steerY)
+                if (dist < t.radius + 0.38f) {
                     score += 150 * combo
                     combo = (combo + 1).coerceAtMost(8)
-                    spawnSparks(t.x, t.y, eye[2] - 1.2f, 20, 1.0f, 0.85f, 0.2f)
+                    spawnSparks(t.x, t.y, t.z, 20, 1.0f, 0.85f, 0.2f)
                     audio.play(GameAudio.Sfx.RING, 0.9f + combo * 0.08f)
                 } else {
                     lives--; combo = 1
                     audio.play(GameAudio.Sfx.BOMB)
                     if (lives <= 0) { gameOver = true; onFinished(mode, score) }
                 }
-                t.x = eye[0] + (Random.nextFloat() - 0.5f) * 2.1f
+                val sx = (Random.nextFloat() - 0.5f) * 2.1f
+                t.x = eye[0] + rightX * sx + fwdX * 18.5f
                 t.y = eye[1] + (Random.nextFloat() - 0.45f) * 1.3f
-                t.z = eye[2] - 18.5f
+                t.z = eye[2] + rightZ * sx + fwdZ * 18.5f
             }
         }
     }
 
-    private fun spawnArcheryTarget() {
+    private fun spawnArcheryTarget(eye: FloatArray) {
         targets.clear()
-        val depth = 4.2f + Random.nextFloat() * 3.2f
+        val depth = 4.2f + Random.nextFloat() * 3.0f
+        val sx = (Random.nextFloat() - 0.5f) * 2.0f
+        val speed = (if (Random.nextBoolean()) 1f else -1f) * (0.65f + Random.nextFloat() * 0.7f)
         targets.add(
             SliceTarget(
-                x = (Random.nextFloat() - 0.5f) * 2.2f,
-                y = 0.2f + (Random.nextFloat() - 0.5f) * 1.1f,
-                z = -depth,
-                vx = (if (Random.nextBoolean()) 1f else -1f) * (0.65f + Random.nextFloat() * 0.7f),
-                vy = 0f, vz = 0f, rx = 0f, ry = 0f, vrx = 0f, vry = 0f,
+                x = eye[0] + rightX * sx + fwdX * depth,
+                y = eye[1] + 0.2f + (Random.nextFloat() - 0.5f) * 1.1f,
+                z = eye[2] + rightZ * sx + fwdZ * depth,
+                vx = rightX * speed, vy = 0f, vz = rightZ * speed,
+                rx = 0f, ry = 0f, vrx = 0f, vry = 0f,
                 radius = 0.55f, isBomb = false, r = 0.95f, g = 0.24f, b = 0.24f,
             )
         )
@@ -503,8 +552,9 @@ class VrGames3D(private val audio: GameAudio) {
             audio.play(GameAudio.Sfx.ARROW)
         }
         for (t in targets) {
-            t.x += t.vx * dt
-            if (abs(t.x) > 2.4f) t.vx = -t.vx
+            t.x += t.vx * dt; t.z += t.vz * dt
+            val lat = (t.x - eye[0]) * rightX + (t.z - eye[2]) * rightZ
+            if (abs(lat) > 2.4f) { t.vx = -t.vx; t.vz = -t.vz }
         }
         val pIt = projectiles.iterator()
         while (pIt.hasNext()) {
@@ -512,19 +562,19 @@ class VrGames3D(private val audio: GameAudio) {
             pr.x += pr.vx * dt; pr.y += pr.vy * dt; pr.z += pr.vz * dt
             pr.vy -= pr.gravity * dt; pr.life -= dt
             val target = targets.firstOrNull()
-            if (target != null && abs(pr.z - target.z) < 0.45f) {
-                val d = hypot(pr.x - target.x, pr.y - target.y)
-                if (d < target.radius + 0.16f) {
+            if (target != null) {
+                val d = sqrt((pr.x - target.x) * (pr.x - target.x) + (pr.y - target.y) * (pr.y - target.y) + (pr.z - target.z) * (pr.z - target.z))
+                if (d < target.radius + 0.22f) {
                     val pts = when {
-                        d < target.radius * 0.30f -> 300
-                        d < target.radius * 0.65f -> 150
+                        d < target.radius * 0.35f -> 300
+                        d < target.radius * 0.70f -> 150
                         else -> 75
                     }
                     score += pts
                     spawnSparks(target.x, target.y, target.z, 24, 1.0f, 0.86f, 0.15f)
                     audio.play(GameAudio.Sfx.COMBO, if (pts == 300) 1.4f else 1.0f)
                     pIt.remove()
-                    spawnArcheryTarget()
+                    spawnArcheryTarget(eye)
                     continue
                 }
             }
@@ -565,35 +615,43 @@ class VrGames3D(private val audio: GameAudio) {
         glUniformMatrix4fv(prog["uViewProj"], 1, false, viewProj, 0)
         glUniform3fv(prog["uEye"], 1, eye, 0)
 
-        // 1. Kopa 3D Floating Glowing Sky Lanterns
+        // 1. Kopa 3D Floating Glowing Fanush Sky Lanterns (rich amber/orange shell + warm inner flame core)
         if (mode == VrGameMode.KOPA_KATANA) {
             bindMesh(cubeVbo)
             for (l in lanterns) {
-                val glow = 0.82f + 0.18f * sin(gameTime * 3.2f + l.phase)
-                Matrix.setIdentityM(mModel, 0)
-                Matrix.translateM(mModel, 0, l.x, l.y, l.z)
-                Matrix.rotateM(mModel, 0, (gameTime * 15f + l.phase * 57f), 0f, 1f, 0f)
-                Matrix.scaleM(mModel, 0, l.scale * 0.85f, l.scale * 1.35f, l.scale * 0.85f)
-                drawBound(cubeVerts, 1.0f, 0.68f * glow, 0.22f, 0.92f, 0f, 0.90f)
+                val glow = 0.84f + 0.16f * sin(gameTime * 3.2f + l.phase)
+                Matrix.setIdentityM(mTmp, 0)
+                Matrix.translateM(mTmp, 0, l.x, l.y, l.z)
+                Matrix.rotateM(mTmp, 0, (gameTime * 15f + l.phase * 57f), 0f, 1f, 0f)
+                // Outer warm orange-amber paper lantern shell
+                Matrix.scaleM(mModel, 0, mTmp, 0, l.scale * 0.82f, l.scale * 1.42f, l.scale * 0.82f)
+                drawBound(cubeVerts, 0.98f, 0.46f * glow, 0.12f, 0.86f, 0f, 0.82f)
+                // Bright golden inner candle core near bottom
+                Matrix.translateM(mModel, 0, mTmp, 0, 0f, -l.scale * 0.36f, 0f)
+                Matrix.scaleM(mModel, 0, l.scale * 0.48f, l.scale * 0.45f, l.scale * 0.48f)
+                drawBound(cubeVerts, 1.0f, 0.92f, 0.55f, 0.98f, 0f, 1.0f)
             }
         }
 
-        // 2. Active 3D Targets (Cubes, Bombs, Asteroids, Flight Rings, Bullseyes)
+        // 2. Active 3D Targets (Cubes with glowing trim, Bombs, Asteroids, Flight Rings, Bullseyes)
         when (mode) {
             VrGameMode.KOPA_KATANA -> {
                 for (t in targets) {
-                    Matrix.setIdentityM(mModel, 0)
-                    Matrix.translateM(mModel, 0, t.x, t.y, t.z)
-                    Matrix.rotateM(mModel, 0, t.rx, 1f, 0f, 0f)
-                    Matrix.rotateM(mModel, 0, t.ry, 0f, 1f, 0f)
+                    Matrix.setIdentityM(mTmp, 0)
+                    Matrix.translateM(mTmp, 0, t.x, t.y, t.z)
+                    Matrix.rotateM(mTmp, 0, t.rx, 1f, 0f, 0f)
+                    Matrix.rotateM(mTmp, 0, t.ry, 0f, 1f, 0f)
                     if (t.isBomb) {
                         bindMesh(octVbo)
-                        Matrix.scaleM(mModel, 0, t.radius * 1.45f, t.radius * 1.45f, t.radius * 1.45f)
-                        drawBound(octVerts, 0.92f, 0.12f, 0.14f, 1f, 0.6f, 0.45f)
+                        Matrix.scaleM(mModel, 0, mTmp, 0, t.radius * 1.55f, t.radius * 1.55f, t.radius * 1.55f)
+                        drawBound(octVerts, 0.95f, 0.10f, 0.14f, 1f, 0.65f, 0.55f)
                     } else {
                         bindMesh(cubeVbo)
-                        Matrix.scaleM(mModel, 0, t.radius * 1.55f, t.radius * 1.55f, t.radius * 1.55f)
-                        drawBound(cubeVerts, t.r, t.g, t.b, 1f, 0.35f, 0.25f)
+                        Matrix.scaleM(mModel, 0, mTmp, 0, t.radius * 1.65f, t.radius * 1.65f, t.radius * 1.65f)
+                        drawBound(cubeVerts, t.r, t.g, t.b, 1f, 0.42f, 0.38f)
+                        // Luminous white/gold core emblem visible on faces
+                        Matrix.scaleM(mModel, 0, mTmp, 0, t.radius * 1.70f, t.radius * 0.65f, t.radius * 0.65f)
+                        drawBound(cubeVerts, 1f, 0.96f, 0.88f, 0.92f, 0.1f, 0.88f)
                     }
                 }
             }
@@ -611,11 +669,13 @@ class VrGames3D(private val audio: GameAudio) {
             VrGameMode.SKY_FLIGHT -> {
                 bindMesh(cubeVbo)
                 for (t in targets) {
-                    // Draw 8 golden 3D ring segments forming an octagonal aerial gate!
+                    // Draw 8 golden 3D ring segments forming an octagonal aerial gate facing player!
+                    Matrix.setIdentityM(mTmp, 0)
+                    Matrix.translateM(mTmp, 0, t.x, t.y, t.z)
+                    Matrix.rotateM(mTmp, 0, arenaYawDeg, 0f, 1f, 0f)
                     for (seg in 0 until 8) {
                         val a = seg * (PI.toFloat() / 4f) + Math.toRadians(t.ry.toDouble()).toFloat()
-                        Matrix.setIdentityM(mModel, 0)
-                        Matrix.translateM(mModel, 0, t.x + cos(a) * t.radius, t.y + sin(a) * t.radius, t.z)
+                        Matrix.translateM(mModel, 0, mTmp, 0, cos(a) * t.radius, sin(a) * t.radius, 0f)
                         Matrix.rotateM(mModel, 0, Math.toDegrees(a.toDouble()).toFloat(), 0f, 0f, 1f)
                         Matrix.scaleM(mModel, 0, 0.08f, t.radius * 0.84f, 0.12f)
                         drawBound(cubeVerts, 1.0f, 0.78f, 0.16f, 1f, 0.85f, 0.55f)
@@ -625,7 +685,10 @@ class VrGames3D(private val audio: GameAudio) {
             VrGameMode.NEON_ARCHERY -> {
                 bindMesh(cubeVbo)
                 for (t in targets) {
-                    // Concentric 3D bullseye target plates
+                    // Concentric 3D bullseye target plates facing player!
+                    Matrix.setIdentityM(mTmp, 0)
+                    Matrix.translateM(mTmp, 0, t.x, t.y, t.z)
+                    Matrix.rotateM(mTmp, 0, arenaYawDeg, 0f, 1f, 0f)
                     val layers = arrayOf(
                         floatArrayOf(1.15f, 0.95f, 0.95f, 0.98f, 0f),
                         floatArrayOf(0.80f, 0.15f, 0.62f, 0.98f, 0.03f),
@@ -633,8 +696,7 @@ class VrGames3D(private val audio: GameAudio) {
                         floatArrayOf(0.22f, 1.0f, 0.84f, 0.12f, 0.09f),
                     )
                     for (ly in layers) {
-                        Matrix.setIdentityM(mModel, 0)
-                        Matrix.translateM(mModel, 0, t.x, t.y, t.z + ly[4])
+                        Matrix.translateM(mModel, 0, mTmp, 0, 0f, 0f, ly[4])
                         Matrix.scaleM(mModel, 0, t.radius * 2f * ly[0], t.radius * 2f * ly[0], 0.04f)
                         drawBound(cubeVerts, ly[1], ly[2], ly[3], 1f, 0.3f, 0.35f)
                     }
@@ -691,6 +753,7 @@ class VrGames3D(private val audio: GameAudio) {
                 // REAL 3D Katana: Dark wrapped hilt + Gold Tsuba guard + gleaming curved forged steel blade!
                 Matrix.setIdentityM(mTmp, 0)
                 Matrix.translateM(mTmp, 0, weaponPos[0], weaponPos[1], weaponPos[2])
+                Matrix.rotateM(mTmp, 0, arenaYawDeg, 0f, 1f, 0f)
                 Matrix.rotateM(mTmp, 0, swingAngleZ, 0f, 0f, 1f)
                 Matrix.rotateM(mTmp, 0, swingPitchX, 1f, 0f, 0f)
 
@@ -719,24 +782,24 @@ class VrGames3D(private val audio: GameAudio) {
             }
             VrGameMode.SPACE_BLASTER -> {
                 bindMesh(cubeVbo)
-                Matrix.setIdentityM(mModel, 0)
-                Matrix.translateM(mModel, 0, weaponPos[0], weaponPos[1], weaponPos[2])
-                Matrix.scaleM(mModel, 0, 0.11f, 0.09f, 0.38f)
+                Matrix.setIdentityM(mTmp, 0)
+                Matrix.translateM(mTmp, 0, weaponPos[0], weaponPos[1], weaponPos[2])
+                Matrix.rotateM(mTmp, 0, arenaYawDeg, 0f, 1f, 0f)
+                Matrix.scaleM(mModel, 0, mTmp, 0, 0.11f, 0.09f, 0.38f)
                 drawBound(cubeVerts, 0.20f, 0.35f, 0.62f, 1f, 0.85f, 0.20f)
-                Matrix.setIdentityM(mModel, 0)
-                Matrix.translateM(mModel, 0, weaponPos[0], weaponPos[1] + 0.04f, weaponPos[2] - 0.18f)
+                Matrix.translateM(mModel, 0, mTmp, 0, 0f, 0.04f, -0.18f)
                 Matrix.scaleM(mModel, 0, 0.045f, 0.045f, 0.22f)
                 drawBound(cubeVerts, 0.22f, 0.92f, 1.0f, 1f, 0.5f, 0.92f)
             }
             VrGameMode.NEON_ARCHERY -> {
                 bindMesh(cubeVbo)
-                Matrix.setIdentityM(mModel, 0)
-                Matrix.translateM(mModel, 0, weaponPos[0], weaponPos[1], weaponPos[2])
-                Matrix.scaleM(mModel, 0, 0.04f, 0.68f, 0.05f)
+                Matrix.setIdentityM(mTmp, 0)
+                Matrix.translateM(mTmp, 0, weaponPos[0], weaponPos[1], weaponPos[2])
+                Matrix.rotateM(mTmp, 0, arenaYawDeg, 0f, 1f, 0f)
+                Matrix.scaleM(mModel, 0, mTmp, 0, 0.04f, 0.68f, 0.05f)
                 drawBound(cubeVerts, 0.96f, 0.72f, 0.24f, 1f, 0.7f, 0.35f)
                 if (drawCharge > 0.05f) {
-                    Matrix.setIdentityM(mModel, 0)
-                    Matrix.translateM(mModel, 0, weaponPos[0], weaponPos[1], weaponPos[2] + drawCharge * 0.22f)
+                    Matrix.translateM(mModel, 0, mTmp, 0, 0f, 0f, drawCharge * 0.22f)
                     Matrix.scaleM(mModel, 0, 0.025f, 0.025f, 0.55f)
                     drawBound(cubeVerts, 0.28f, 0.96f, 1.0f, 1f, 0.4f, 0.95f)
                 }
